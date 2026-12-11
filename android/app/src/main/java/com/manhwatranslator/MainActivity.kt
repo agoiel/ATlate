@@ -205,6 +205,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        shot?.recycle()
+        shot = null
         testPipeline?.close()
         super.onDestroy()
     }
@@ -988,26 +991,36 @@ class MainActivity : Activity() {
     private var shot: Bitmap? = null
 
     private fun translateImage(uri: Uri) {
+        shot?.recycle()
         shot = null
         val progress = Dialogs.progress(this, tr("Распознаю и перевожу…"))
         thread {
+            var img: Bitmap? = null
             val res: PageResult = try {
                 val bmp = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
                 if (bmp == null) {
                     PageResult(error = tr("Не удалось открыть картинку"))
                 } else {
                     val soft = if (bmp.config == Bitmap.Config.ARGB_8888) bmp else bmp.copy(Bitmap.Config.ARGB_8888, false)
+                    if (soft !== bmp) bmp.recycle()
                     val p = testPipeline ?: Pipeline(this).also { testPipeline = it }
-                    val img = cropStatusBar(soft)
-                    shot = img
-                    p.process(img, s)
+                    val cropped = cropStatusBar(soft)
+                    if (cropped !== soft) soft.recycle()
+                    img = cropped
+                    p.process(cropped, s)
                 }
             } catch (e: Exception) {
                 PageResult(error = trf("Ошибка: %s", e.message))
             }
             if (s.devMode) History.add(this, res, s, TitleStore.load(this, s.activeTitle)?.name ?: "")
             main.post {
-                progress.dismiss()
+                if (isFinishing || isDestroyed) {
+                    img?.recycle()
+                    return@post
+                }
+                shot?.recycle()
+                shot = img
+                if (progress.isShowing) progress.dismiss()
                 Dialogs.result(this, res, shot)
             }
         }

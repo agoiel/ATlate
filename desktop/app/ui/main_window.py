@@ -1944,6 +1944,8 @@ class MainWindow(QWidget):
         self._on_failed(tb)
 
     def _on_done(self, result: PageResult, k: float, token) -> None:
+        if token is not None and token != "file" and token != self._token:
+            return
         self._set_busy(False)
         if result.detected_lang:
             self._on_language_detected(result.detected_lang)
@@ -2277,6 +2279,9 @@ class MainWindow(QWidget):
         self.voice.shutdown()
         if self.mini is not None:
             self.mini.shutdown()
+        if getattr(self, "studio", None) is not None:
+            self.studio.close()
+        self.pipeline.close()
         self.overlay.close()
         self.list_window.close()
         super().closeEvent(e)

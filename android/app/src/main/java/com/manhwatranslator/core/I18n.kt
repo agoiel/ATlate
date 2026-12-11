@@ -442,6 +442,7 @@ object I18n {
         "%s — %s · в словарике" to "%s — %s · in the word list",
         "%s — в словарике, перевод не получен" to "%s — in the word list, no translation received",
         "В словарик" to "Add to word list",
+        "%s: запрос отменён" to "%s: request cancelled",
     )
 }
 

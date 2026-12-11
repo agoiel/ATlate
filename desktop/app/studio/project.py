@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
+import threading
 import uuid
 import zipfile
 from dataclasses import asdict, dataclass, field
@@ -21,6 +23,7 @@ ARCHIVE_EXT = {".zip", ".cbz"}
 PROJECT_DIR = "ATlate"
 OLD_PROJECT_DIR = "agolate"   # так папка называлась до переименования программы
 VERSION = 1
+_SAVE_LOCK = threading.Lock()
 
 
 def _natural(s: str):
@@ -188,11 +191,26 @@ class Project:
         self.style = Style(**{k: v for k, v in st.items() if k in Style.__dataclass_fields__})
 
     def save(self) -> None:
-        self.dir.mkdir(parents=True, exist_ok=True)
-        data = {"version": VERSION, "style": asdict(self.style), "pages": [p.to_dict() for p in self.pages]}
-        tmp = self.file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(self.file)
+        tmp_path: Path | None = None
+        with _SAVE_LOCK:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            data = {"version": VERSION, "style": asdict(self.style), "pages": [p.to_dict() for p in self.pages]}
+            payload = json.dumps(data, ensure_ascii=False, indent=1)
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=self.dir,
+                    prefix="project.", suffix=".tmp", delete=False,
+                ) as f:
+                    f.write(payload)
+                    tmp_path = Path(f.name)
+                tmp_path.replace(self.file)
+                tmp_path = None
+            finally:
+                if tmp_path is not None:
+                    try:
+                        tmp_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
     def out_path(self, page: Page) -> Path:
         src = Path(page.file)

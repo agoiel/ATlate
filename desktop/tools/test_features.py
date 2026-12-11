@@ -21,6 +21,7 @@ from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from app import __version__, updates  # noqa: E402
 from app.config import Config  # noqa: E402
+from app.models import Box, Bubble, PageResult  # noqa: E402
 
 out = Path(sys.argv[1] if len(sys.argv) > 1 else "out")
 out.mkdir(parents=True, exist_ok=True)
@@ -106,8 +107,7 @@ def test_updates() -> None:
 
 
 # ---------------------------------------------------------------- копирование
-def page(*pairs) -> "PageResult":
-    from app.models import Box, Bubble, PageResult
+def page(*pairs) -> PageResult:
     return PageResult(bubbles=[Bubble(Box(0, i * 50, 100, 40), [], text=o, translation=t)
                                for i, (o, t) in enumerate(pairs)])
 

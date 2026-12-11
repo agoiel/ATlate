@@ -111,10 +111,13 @@ class DeepLTranslator(Translator):
             body["context"] = "\n".join(o for o, _ in req.history[-8:])
         r = self._post(f"https://{host}/v2/translate", json=body,
                        headers={"Authorization": f"DeepL-Auth-Key {key}"})
-        items = r.json().get("translations", [])
-        if sl == AUTO and items:
-            req.detected = items[0].get("detected_source_language", "")
-        return [t["text"] for t in items]
+        try:
+            items = r.json().get("translations", [])
+            if sl == AUTO and items:
+                req.detected = items[0].get("detected_source_language", "")
+            return [t["text"] for t in items]
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            raise TranslateError(tr("Сервер вернул неожиданный ответ.")) from e
 
 
 class MicrosoftTranslator(Translator):
@@ -140,10 +143,13 @@ class MicrosoftTranslator(Translator):
             params["from"] = sl             # без него Microsoft определяет язык сам
         r = self._post(self.URL, params=params, headers=headers,
                        json=[{"Text": t} for t in (req.anchored or req.texts)])
-        items = r.json()
-        if sl == AUTO and items:
-            req.detected = (items[0].get("detectedLanguage") or {}).get("language", "")
-        return [item["translations"][0]["text"] for item in items]
+        try:
+            items = r.json()
+            if sl == AUTO and items:
+                req.detected = (items[0].get("detectedLanguage") or {}).get("language", "")
+            return [item["translations"][0]["text"] for item in items]
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
+            raise TranslateError(tr("Сервер вернул неожиданный ответ.")) from e
 
 
 def _join_translate(texts: list[str], max_chars: int, one) -> list[str]:
@@ -198,10 +204,13 @@ class YandexTranslator(Translator):
                 body["sourceLanguageCode"] = sl     # без него Яндекс определяет язык сам
             r = self._post("https://translate.api.cloud.yandex.net/translate/v2/translate",
                            headers={"Authorization": f"Api-Key {key}"}, json=body)
-            items = r.json().get("translations", [])
-            if sl == AUTO and items:
-                req.detected = items[0].get("detectedLanguageCode", "")
-            return [t.get("text", "") for t in items]
+            try:
+                items = r.json().get("translations", [])
+                if sl == AUTO and items:
+                    req.detected = items[0].get("detectedLanguageCode", "")
+                return [t.get("text", "") for t in items]
+            except (ValueError, KeyError, TypeError, AttributeError) as e:
+                raise TranslateError(tr("Сервер вернул неожиданный ответ.")) from e
         # только язык перевода — тогда Яндекс определяет язык оригинала сам
         pair = tl if sl == AUTO else f"{sl}-{tl}"
         data = [("text", t.replace("\n", " ")) for t in texts] + [("lang", pair)]

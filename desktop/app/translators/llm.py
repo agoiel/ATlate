@@ -220,12 +220,15 @@ class GeminiTranslator(LLMTranslator):
                                         "Укажите в настройках другую, например {1}.", model, GEMINI_MODEL),
                                      404) from None
             raise
-        data = r.json()
+        try:
+            data = r.json()
+        except ValueError as e:
+            raise TranslateError(tr("Сервер вернул неожиданный ответ.")) from e
         try:
             cand = data["candidates"][0]
             raw = "".join(p.get("text", "") for p in cand["content"]["parts"])
-        except (KeyError, IndexError) as e:
-            reason = data.get("promptFeedback", {}).get("blockReason", "")
+        except (KeyError, IndexError, TypeError) as e:
+            reason = data.get("promptFeedback", {}).get("blockReason", "") if isinstance(data, dict) else ""
             raise TranslateError(tr("Gemini: пустой ответ {0}", reason).strip()) from e
         return self._reply(raw, len(req.texts), cand.get("finishReason") == "MAX_TOKENS")
 

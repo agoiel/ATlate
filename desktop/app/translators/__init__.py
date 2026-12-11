@@ -36,22 +36,29 @@ def translate_with_fallback(cfg, req: TranslateRequest, anchored: list[str] | No
     tor = create_translator(name, cfg)
     req.anchored = anchored if anchored and not tor.uses_llm else None
     try:
-        return tor.translate(req), tor.title
-    except TranslateError as err:
-        paid_yandex = name == "yandex" and cfg.translator_settings("yandex").get("api_key")
-        if not cfg.get("free_fallback", True) or name not in FREE_TRANSLATORS or paid_yandex:
-            raise
-        for alt_name in FREE_TRANSLATORS:
-            if alt_name == name:
-                continue
-            # Яндекс — только бесплатным способом: платный ключ без спроса не тратим
-            alt = TRANSLATORS[alt_name]({} if alt_name == "yandex" else cfg.translator_settings(alt_name))
-            req.anchored = anchored or None
-            try:
-                return alt.translate(req), alt.title
-            except TranslateError:
-                continue
-        raise err
+        try:
+            return tor.translate(req), tor.title
+        except TranslateError as err:
+            paid_yandex = name == "yandex" and cfg.translator_settings("yandex").get("api_key")
+            if not cfg.get("free_fallback", True) or name not in FREE_TRANSLATORS or paid_yandex:
+                raise
+            for alt_name in FREE_TRANSLATORS:
+                if alt_name == name:
+                    continue
+                # Яндекс — только бесплатным способом: платный ключ без спроса не тратим
+                alt = TRANSLATORS[alt_name]({} if alt_name == "yandex" else cfg.translator_settings(alt_name))
+                req.anchored = anchored or None
+                try:
+                    return alt.translate(req), alt.title
+                except TranslateError:
+                    continue
+                finally:
+                    if hasattr(alt, "close"):
+                        alt.close()
+            raise err
+    finally:
+        if hasattr(tor, "close"):
+            tor.close()
 
 
 __all__ = ["FREE_TRANSLATORS", "TRANSLATORS", "RateLimit", "TranslateError", "TranslateRequest", "Translator",

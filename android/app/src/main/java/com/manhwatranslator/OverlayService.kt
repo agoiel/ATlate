@@ -158,7 +158,7 @@ class OverlayService : Service() {
     override fun onDestroy() {
         running = false
         liveOn = false
-        main.removeCallbacks(liveTick)
+        main.removeCallbacksAndMessages(null)
         removeViews()
         capturer?.stop()
         capturer = null
@@ -263,7 +263,7 @@ class OverlayService : Service() {
     private fun stopEverything() {
         running = false
         liveOn = false
-        main.removeCallbacks(liveTick)
+        main.removeCallbacksAndMessages(null)
         removeViews()
         capturer?.stop()
         capturer = null
@@ -431,7 +431,7 @@ class OverlayService : Service() {
         if (busy) return
         val tv = translationView
         if (tv != null && tv.hasContent) {
-            tv.clear()
+            clearTranslation()
             updateButton()
             return
         }
@@ -596,6 +596,10 @@ class OverlayService : Service() {
         debugWrap?.visibility = View.INVISIBLE
         clearTranslation()
         main.postDelayed({
+            if (!running) {
+                busy = false
+                return@postDelayed
+            }
             val full = cap.capture()
             button?.visibility = View.VISIBLE
             debugWrap?.visibility = View.VISIBLE
@@ -607,6 +611,7 @@ class OverlayService : Service() {
             }
             val r = Rect(region)
             if (!r.intersect(0, 0, full.width, full.height) || r.width() < 10 || r.height() < 10) {
+                full.recycle()
                 busy = false
                 updateButton()
                 toast(tr("Область вне экрана. Выделите её заново (долгое нажатие)"))
@@ -623,7 +628,7 @@ class OverlayService : Service() {
                     PageResult(error = trf("Ошибка: %s", e.message))
                 }
                 crop.recycle()
-                main.post { showResult(res, r, fromLive) }
+                main.post { if (running) showResult(res, r, fromLive) }
             }
         }, 220)
     }

@@ -63,7 +63,14 @@ object RateLimit {
     @Synchronized
     fun await() {
         val wait = last + intervalMs - System.currentTimeMillis()
-        if (wait > 0) Thread.sleep(wait)
+        if (wait > 0) {
+            try {
+                Thread.sleep(wait)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw e
+            }
+        }
         last = System.currentTimeMillis()
     }
 }
@@ -94,7 +101,12 @@ internal object Http {
                     e.code in retryCodes && attempt < ATTEMPTS -> 2000L * attempt
                     else -> throw e
                 }
-                Thread.sleep(pause)
+                try {
+                    Thread.sleep(pause)
+                } catch (ie: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw TranslateException(trf("%s: запрос отменён", title))
+                }
                 attempt++
             }
         }
@@ -138,6 +150,9 @@ internal object Http {
                 throw TranslateException((trf("%s: ошибка %s — %s", title, code, hint) + "\n" + details).trim(), code)
             }
             return text
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw TranslateException(trf("%s: запрос отменён", title))
         } catch (e: TranslateException) {
             throw e
         } catch (e: java.net.SocketTimeoutException) {
