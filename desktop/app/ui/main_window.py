@@ -1944,7 +1944,7 @@ class MainWindow(QWidget):
         self._on_failed(tb)
 
     def _on_done(self, result: PageResult, k: float, token) -> None:
-        if token != "file" and token != self._token:
+        if token is not None and token != "file" and token != self._token:
             return
         self._set_busy(False)
         if result.detected_lang:

@@ -53,10 +53,12 @@ def translate_with_fallback(cfg, req: TranslateRequest, anchored: list[str] | No
                 except TranslateError:
                     continue
                 finally:
-                    alt.close()
+                    if hasattr(alt, "close"):
+                        alt.close()
             raise err
     finally:
-        tor.close()
+        if hasattr(tor, "close"):
+            tor.close()
 
 
 __all__ = ["FREE_TRANSLATORS", "TRANSLATORS", "RateLimit", "TranslateError", "TranslateRequest", "Translator",
