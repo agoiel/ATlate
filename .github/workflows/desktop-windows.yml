@@ -14,6 +14,19 @@ on:
   workflow_dispatch:
 
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install ruff
+        run: python -m pip install -q ruff==0.11.13
+      - name: Static check (ruff)
+        run: ruff check --config desktop/ruff.toml desktop/main.py desktop/app desktop/tools
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 25

@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -27,23 +28,45 @@ android {
         buildConfig = true
     }
 
-    // Постоянный ключ подписи: новые версии ставятся поверх старых без удаления.
+    // Ключ подписи читается из android/keystore.properties (локально) или переменных окружения (CI).
+    // Сам файл ключа и пароли в репозиторий не коммитятся.
+    val keystoreProps = Properties().apply {
+        val f = rootProject.file("keystore.properties")
+        if (f.isFile) f.inputStream().use { load(it) }
+    }
+    fun signingValue(prop: String, env: String): String? =
+        keystoreProps.getProperty(prop)?.takeIf { it.isNotBlank() }
+            ?: System.getenv(env)?.takeIf { it.isNotBlank() }
+
+    val releaseStorePath = signingValue("storeFile", "ANDROID_KEYSTORE_PATH")
+    val releaseStorePassword = signingValue("storePassword", "ANDROID_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = signingValue("keyAlias", "ANDROID_KEY_ALIAS")
+    val releaseKeyPassword = signingValue("keyPassword", "ANDROID_KEY_PASSWORD")
+    val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
     signingConfigs {
-        create("shared") {
-            storeFile = file("signing.keystore")
-            storePassword = "manhwa123"
-            keyAlias = "manhwa"
-            keyPassword = "manhwa123"
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
     buildTypes {
         getByName("debug") {
-            signingConfig = signingConfigs.getByName("shared")
+            // Используется стандартный Android debug keystore
         }
         getByName("release") {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("shared")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -58,6 +81,10 @@ android {
     lint {
         abortOnError = false
         checkReleaseBuilds = false
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     compileOptions {
@@ -84,4 +111,7 @@ dependencies {
     implementation("com.google.mlkit:translate:17.0.3")
     // какой язык у текста на латинице — для офлайн-перевода «Латиницы» (модель в сервисах Google Play)
     implementation("com.google.android.gms:play-services-mlkit-language-id:17.0.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

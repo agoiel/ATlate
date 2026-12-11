@@ -21,12 +21,11 @@ if not defined LIBS echo Note: FriBiDi not found - Arabic and Thai text in Studi
 
 echo.
 echo Building exe, this takes 1-3 minutes...
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --name ATlate --icon icon.ico --add-data "icon.png;." %LIBS% --collect-all winrt --collect-data pyphen --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 --exclude-module torch --exclude-module torchvision --exclude-module easyocr main.py
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --name ATlate --icon icon.ico --add-data "icon.png;." %LIBS% --collect-all winrt --collect-data pyphen --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 --collect-data faster_whisper --collect-binaries ctranslate2 --collect-binaries onnxruntime --exclude-module av --exclude-module hf_xet --exclude-module pandas --exclude-module torch --exclude-module torchvision --exclude-module easyocr main.py
 if errorlevel 1 goto fail
 
 xcopy /E /I /Y "glossaries" "dist\ATlate\glossaries" >nul
 if exist "fonts" xcopy /E /I /Y "fonts" "dist\ATlate\fonts" >nul
-if exist "config.json" copy /Y "config.json" "dist\ATlate\config.json" >nul
 
 echo.
 echo DONE. The program is in the folder dist\ATlate
