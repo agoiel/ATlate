@@ -52,7 +52,7 @@ jobs:
           fi
           export ANDROID_KEYSTORE_PATH="$GITHUB_WORKSPACE/android/app/release.keystore"
           trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
-          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$ANDROID_KEYSTORE_PATH"
+          printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$ANDROID_KEYSTORE_PATH"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           gradle assembleRelease --stacktrace --no-daemon
           mkdir -p out
