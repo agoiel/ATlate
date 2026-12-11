@@ -64,7 +64,28 @@ class Translator:
 
     def __init__(self, settings: dict):
         self.settings = settings or {}
-        self.http = requests.Session()
+        # requests.Session не потокобезопасен, а Студия переводит в нескольких потоках сразу
+        self._local = threading.local()
+        self._sessions: list[requests.Session] = []
+        self._sessions_lock = threading.Lock()
+
+    @property
+    def http(self) -> requests.Session:
+        session = getattr(self._local, "http", None)
+        if session is None:
+            session = requests.Session()
+            self._local.http = session
+            with self._sessions_lock:
+                self._sessions.append(session)
+        return session
+
+    def close(self) -> None:
+        with self._sessions_lock:
+            sessions = self._sessions[:]
+            self._sessions.clear()
+        for session in sessions:
+            session.close()
+        self._local = threading.local()
 
     def translate(self, req: TranslateRequest) -> list[str]:
         raise NotImplementedError

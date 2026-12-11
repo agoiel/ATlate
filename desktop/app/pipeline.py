@@ -84,6 +84,17 @@ class Pipeline:
         self._auto_note = ""
 
     # ------------------------------------------------------------ сессия и тайтлы
+    def close(self) -> None:
+        """Освободить пул потоков OCR и HTTP-сессии переводчиков."""
+        if self._pool is not None:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+            self._pool = None
+        for tr_obj in (self._translator, *self._fallbacks.values()):
+            if tr_obj is not None and hasattr(tr_obj, "close"):
+                tr_obj.close()
+        self._translator = None
+        self._fallbacks.clear()
+
     def reset_session(self) -> None:
         """Забыть контекст в памяти; контекст тайтла перечитается с диска."""
         self.cache.clear()

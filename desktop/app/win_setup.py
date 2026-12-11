@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import os
 import sys
 from ctypes import wintypes
 
@@ -88,6 +89,12 @@ try {{
 """
 
 
+def _powershell_exe() -> str:
+    """Полный путь к системному Windows PowerShell (исключает подмену через PATH/CWD)."""
+    system_root = os.environ.get("SystemRoot") or r"C:\Windows"
+    return os.path.join(system_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+
+
 def install_ocr_languages(langs: list[str]) -> int | None:
     """Устанавливает OCR для языков с правами администратора и ждёт окончания.
 
@@ -112,7 +119,7 @@ def install_ocr_languages(langs: list[str]) -> int | None:
     sei.cbSize = ctypes.sizeof(sei)
     sei.fMask = SEE_MASK_NOCLOSEPROCESS
     sei.lpVerb = "runas"
-    sei.lpFile = "powershell.exe"
+    sei.lpFile = _powershell_exe()
     sei.lpParameters = params
     sei.nShow = SW_SHOWNORMAL
 
@@ -123,11 +130,13 @@ def install_ocr_languages(langs: list[str]) -> int | None:
         raise OSError(err, tr("Не удалось запустить установку (код {0})", err))
     if not sei.hProcess:
         return 0
-    kernel32.WaitForSingleObject(sei.hProcess, INFINITE)
-    code = wintypes.DWORD(1)
-    kernel32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code))
-    kernel32.CloseHandle(sei.hProcess)
-    return int(code.value)
+    try:
+        kernel32.WaitForSingleObject(sei.hProcess, INFINITE)
+        code = wintypes.DWORD(1)
+        kernel32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code))
+        return int(code.value)
+    finally:
+        kernel32.CloseHandle(sei.hProcess)
 
 
 def missing_ocr_languages(langs: list[str]) -> list[str]:

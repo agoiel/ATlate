@@ -43,8 +43,8 @@ class Ocr(private val ctx: Context) {
     private var pool: ExecutorService? = null
 
     companion object {
-        private val scriptNames = mapOf("latin" to tr("латиница"), "korean" to tr("корейский"),
-            "japanese" to tr("японский"), "chinese" to tr("китайский"))
+        private val scriptNames = mapOf("latin" to "латиница", "korean" to "корейский",
+            "japanese" to "японский", "chinese" to "китайский")
 
         fun scriptName(script: String): String = tr(scriptNames[script] ?: script)
 

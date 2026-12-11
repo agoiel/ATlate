@@ -7,6 +7,8 @@ import json
 import os
 import shutil
 import sys
+import tempfile
+import threading
 from pathlib import Path
 
 # Где лежит сама программа (в собранном exe — папка с ATlate.exe): встроенные глоссарии и шрифты
@@ -186,6 +188,9 @@ class Config(dict):
     def __init__(self, path: Path = CONFIG_PATH):
         super().__init__()
         self.path = path
+        self._save_lock = threading.Lock()
+        self.save_error = ""
+        self.on_save_error = None
         self.load()
 
     def load(self) -> None:
@@ -205,13 +210,26 @@ class Config(dict):
     def save(self) -> None:
         """Сохранить через временный файл: если программу закроют посреди записи, настройки
         и ключи не пропадут. Ошибка записи не роняет программу — она запоминается в save_error."""
+        tmp_path: Path | None = None
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self, ensure_ascii=False, indent=2), encoding="utf-8")
-            tmp.replace(self.path)
-            self.save_error = ""
+            with self._save_lock:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                payload = json.dumps(self, ensure_ascii=False, indent=2)
+                with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=self.path.parent,
+                    prefix=self.path.stem + ".", suffix=".tmp", delete=False,
+                ) as f:
+                    f.write(payload)
+                    tmp_path = Path(f.name)
+                tmp_path.replace(self.path)
+                tmp_path = None
+                self.save_error = ""
         except OSError as e:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
             self.save_error = str(e)
             if self.on_save_error is not None:
                 self.on_save_error(self.save_error)
