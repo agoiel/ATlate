@@ -1,0 +1,1519 @@
+{
+ "version": 1,
+ "style": {
+  "font": "",
+  "min_size": 12,
+  "max_size": 36,
+  "caps": false,
+  "bold": true,
+  "line_spacing": 1.1,
+  "tilt": true,
+  "fmt": "png"
+ },
+ "pages": [
+  {
+   "file": "01_ko.png",
+   "status": "done",
+   "error": "",
+   "blocks": [
+    {
+     "id": "c999ef85",
+     "box": {
+      "x": 154,
+      "y": 149.0,
+      "w": 171,
+      "h": 26.0
+     },
+     "lines": [
+      {
+       "x": 154,
+       "y": 149.0,
+       "w": 171,
+       "h": 26.0
+      }
+     ],
+     "source": "어디 가는 거야?",
+     "translation": "Куда ты собрался?",
+     "kind": "bubble",
+     "bg": [
+      255,
+      255,
+      255
+     ],
+     "lang": "ko",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "82dd0781",
+     "box": {
+      "x": 159,
+      "y": 364.0,
+      "w": 103,
+      "h": 26.0
+     },
+     "lines": [
+      {
+       "x": 159,
+       "y": 364.0,
+       "w": 103,
+       "h": 26.0
+      }
+     ],
+     "source": "북쪽 성문",
+     "translation": "Северные ворота",
+     "kind": "box",
+     "bg": [
+      35,
+      30,
+      45
+     ],
+     "lang": "ko",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "eea98d66",
+     "box": {
+      "x": 524.9,
+      "y": 425.4,
+      "w": 199.0,
+      "h": 58.5
+     },
+     "lines": [
+      {
+       "x": 524.9,
+       "y": 425.4,
+       "w": 199.0,
+       "h": 26.0
+      },
+      {
+       "x": 582.9,
+       "y": 457.8,
+       "w": 81.0,
+       "h": 26.0
+      }
+     ],
+     "source": "여기서 기다리라고 했잖아!",
+     "translation": "Новый текст перевода, который длиннее прежнего",
+     "kind": "bubble",
+     "bg": [
+      255,
+      255,
+      255
+     ],
+     "lang": "ko",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "fd624eef",
+     "box": {
+      "x": 243,
+      "y": 756.5,
+      "w": 164,
+      "h": 91.0
+     },
+     "lines": [
+      {
+       "x": 243,
+       "y": 756.5,
+       "w": 164,
+       "h": 26.0
+      },
+      {
+       "x": 274,
+       "y": 789.0,
+       "w": 103,
+       "h": 26.0
+      },
+      {
+       "x": 285,
+       "y": 821.5,
+       "w": 80,
+       "h": 26.0
+      }
+     ],
+     "source": "정말 괜찮겠어? 저 녀석은 위험해.",
+     "translation": "Ты точно в порядке? Этот парень опасен.",
+     "kind": "bubble",
+     "bg": [
+      250,
+      250,
+      248
+     ],
+     "lang": "ko",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "9594cae6",
+     "box": {
+      "x": 629,
+      "y": 794.0,
+      "w": 83,
+      "h": 61.0
+     },
+     "lines": [
+      {
+       "x": 629,
+       "y": 794.0,
+       "w": 83,
+       "h": 61.0
+      }
+     ],
+     "source": "쾅!",
+     "translation": "БАХ!",
+     "kind": "free",
+     "bg": [
+      189,
+      173,
+      201
+     ],
+     "lang": "ko",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "796eb3c7",
+     "box": {
+      "x": 293,
+      "y": 1069.0,
+      "w": 214,
+      "h": 26.0
+     },
+     "lines": [
+      {
+       "x": 293,
+       "y": 1069.0,
+       "w": 214,
+       "h": 26.0
+      }
+     ],
+     "source": "그는 돌아오지 않아.",
+     "translation": "Он не вернётся.",
+     "kind": "box",
+     "bg": [
+      25,
+      25,
+      30
+     ],
+     "lang": "ko",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    }
+   ]
+  },
+  {
+   "file": "02_en.png",
+   "status": "done",
+   "error": "",
+   "blocks": [
+    {
+     "id": "ec405cbb",
+     "box": {
+      "x": 160,
+      "y": 132.8,
+      "w": 160,
+      "h": 57.5
+     },
+     "lines": [
+      {
+       "x": 164,
+       "y": 132.8,
+       "w": 152,
+       "h": 20.0
+      },
+      {
+       "x": 160,
+       "y": 165.2,
+       "w": 160,
+       "h": 25.0
+      }
+     ],
+     "source": "Where are you going?",
+     "translation": "Куда ты собрался?",
+     "kind": "bubble",
+     "bg": [
+      255,
+      255,
+      255
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "48b54a24",
+     "box": {
+      "x": 54,
+      "y": 365.0,
+      "w": 312,
+      "h": 19.0
+     },
+     "lines": [
+      {
+       "x": 54,
+       "y": 365.0,
+       "w": 312,
+       "h": 19.0
+      }
+     ],
+     "source": "THE NORTHERN GATE",
+     "translation": "СЕВЕРНЫЕ ВОРОТА",
+     "kind": "box",
+     "bg": [
+      35,
+      30,
+      45
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "c08e57bb",
+     "box": {
+      "x": 501,
+      "y": 402.8,
+      "w": 178,
+      "h": 52.5
+     },
+     "lines": [
+      {
+       "x": 501,
+       "y": 402.8,
+       "w": 178,
+       "h": 25.0
+      },
+      {
+       "x": 515,
+       "y": 435.2,
+       "w": 150,
+       "h": 20.0
+      }
+     ],
+     "source": "I told you to wait here!",
+     "translation": "Я же сказал ждать здесь!",
+     "kind": "bubble",
+     "bg": [
+      255,
+      255,
+      255
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "4e8b2dad",
+     "box": {
+      "x": 194,
+      "y": 757.5,
+      "w": 262,
+      "h": 89.0
+     },
+     "lines": [
+      {
+       "x": 232,
+       "y": 757.5,
+       "w": 186,
+       "h": 24.0
+      },
+      {
+       "x": 195,
+       "y": 789.0,
+       "w": 260,
+       "h": 25.0
+      },
+      {
+       "x": 194,
+       "y": 821.5,
+       "w": 262,
+       "h": 25.0
+      }
+     ],
+     "source": "Are you sure you're okay? That guy is dangerous.",
+     "translation": "Ты точно в порядке? Этот парень опасен.",
+     "kind": "bubble",
+     "bg": [
+      250,
+      250,
+      248
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "6991130e",
+     "box": {
+      "x": 553,
+      "y": 794.0,
+      "w": 234,
+      "h": 49.0
+     },
+     "lines": [
+      {
+       "x": 553,
+       "y": 794.0,
+       "w": 234,
+       "h": 49.0
+      }
+     ],
+     "source": "BANG!",
+     "translation": "БАХ!",
+     "kind": "free",
+     "bg": [
+      195,
+      176,
+      201
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "4ebeb5e9",
+     "box": {
+      "x": 233,
+      "y": 1069.0,
+      "w": 334,
+      "h": 25.0
+     },
+     "lines": [
+      {
+       "x": 233,
+       "y": 1069.0,
+       "w": 334,
+       "h": 25.0
+      }
+     ],
+     "source": "He is not coming back.",
+     "translation": "Он не вернётся.",
+     "kind": "box",
+     "bg": [
+      25,
+      25,
+      30
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    }
+   ]
+  },
+  {
+   "file": "03_strip.png",
+   "status": "done",
+   "error": "",
+   "blocks": [
+    {
+     "id": "3dbbd727",
+     "box": {
+      "x": 160,
+      "y": 132.8,
+      "w": 160,
+      "h": 57.5
+     },
+     "lines": [
+      {
+       "x": 164,
+       "y": 132.8,
+       "w": 152,
+       "h": 20.0
+      },
+      {
+       "x": 160,
+       "y": 165.2,
+       "w": 160,
+       "h": 25.0
+      }
+     ],
+     "source": "Where are you going?",
+     "translation": "Куда ты собрался?",
+     "kind": "bubble",
+     "bg": [
+      255,
+      255,
+      255
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "83dbc0f4",
+     "box": {
+      "x": 54,
+      "y": 365.0,
+      "w": 312,
+      "h": 19.0
+     },
+     "lines": [
+      {
+       "x": 54,
+       "y": 365.0,
+       "w": 312,
+       "h": 19.0
+      }
+     ],
+     "source": "THE NORTHERN GATE",
+     "translation": "СЕВЕРНЫЕ ВОРОТА",
+     "kind": "box",
+     "bg": [
+      35,
+      30,
+      45
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "efc4c8d7",
+     "box": {
+      "x": 501,
+      "y": 402.8,
+      "w": 178,
+      "h": 52.5
+     },
+     "lines": [
+      {
+       "x": 501,
+       "y": 402.8,
+       "w": 178,
+       "h": 25.0
+      },
+      {
+       "x": 515,
+       "y": 435.2,
+       "w": 150,
+       "h": 20.0
+      }
+     ],
+     "source": "I told you to wait here!",
+     "translation": "Я же сказал ждать здесь!",
+     "kind": "bubble",
+     "bg": [
+      255,
+      255,
+      255
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "c06aa162",
+     "box": {
+      "x": 194,
+      "y": 757.5,
+      "w": 262,
+      "h": 89.0
+     },
+     "lines": [
+      {
+       "x": 232,
+       "y": 757.5,
+       "w": 186,
+       "h": 24.0
+      },
+      {
+       "x": 195,
+       "y": 789.0,
+       "w": 260,
+       "h": 25.0
+      },
+      {
+       "x": 194,
+       "y": 821.5,
+       "w": 262,
+       "h": 25.0
+      }
+     ],
+     "source": "Are you sure you're okay? That guy is dangerous.",
+     "translation": "Ты точно в порядке? Этот парень опасен.",
+     "kind": "bubble",
+     "bg": [
+      250,
+      250,
+      248
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "d6d7ec6b",
+     "box": {
+      "x": 553,
+      "y": 794.0,
+      "w": 234,
+      "h": 49.0
+     },
+     "lines": [
+      {
+       "x": 553,
+       "y": 794.0,
+       "w": 234,
+       "h": 49.0
+      }
+     ],
+     "source": "BANG!",
+     "translation": "БАХ!",
+     "kind": "free",
+     "bg": [
+      195,
+      176,
+      201
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "17546e2f",
+     "box": {
+      "x": 233,
+      "y": 1069.0,
+      "w": 334,
+      "h": 25.0
+     },
+     "lines": [
+      {
+       "x": 233,
+       "y": 1069.0,
+       "w": 334,
+       "h": 25.0
+      }
+     ],
+     "source": "He is not coming back.",
+     "translation": "Он не вернётся.",
+     "kind": "box",
+     "bg": [
+      25,
+      25,
+      30
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "d68e708a",
+     "box": {
+      "x": 160,
+      "y": 1282.8,
+      "w": 160,
+      "h": 57.5
+     },
+     "lines": [
+      {
+       "x": 164,
+       "y": 1282.8,
+       "w": 152,
+       "h": 20.0
+      },
+      {
+       "x": 160,
+       "y": 1315.2,
+       "w": 160,
+       "h": 25.0
+      }
+     ],
+     "source": "Where are you going?",
+     "translation": "Куда ты собрался?",
+     "kind": "bubble",
+     "bg": [
+      255,
+      255,
+      255
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "2c4f7879",
+     "box": {
+      "x": 54,
+      "y": 1515.0,
+      "w": 312,
+      "h": 19.0
+     },
+     "lines": [
+      {
+       "x": 54,
+       "y": 1515.0,
+       "w": 312,
+       "h": 19.0
+      }
+     ],
+     "source": "THE NORTHERN GATE",
+     "translation": "СЕВЕРНЫЕ ВОРОТА",
+     "kind": "box",
+     "bg": [
+      35,
+      30,
+      45
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "f4748dab",
+     "box": {
+      "x": 501,
+      "y": 1552.8,
+      "w": 178,
+      "h": 52.5
+     },
+     "lines": [
+      {
+       "x": 501,
+       "y": 1552.8,
+       "w": 178,
+       "h": 25.0
+      },
+      {
+       "x": 515,
+       "y": 1585.2,
+       "w": 150,
+       "h": 20.0
+      }
+     ],
+     "source": "I told you to wait here!",
+     "translation": "Я же сказал ждать здесь!",
+     "kind": "bubble",
+     "bg": [
+      255,
+      255,
+      255
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "a42d5f51",
+     "box": {
+      "x": 194,
+      "y": 1907.5,
+      "w": 262,
+      "h": 89.0
+     },
+     "lines": [
+      {
+       "x": 232,
+       "y": 1907.5,
+       "w": 186,
+       "h": 24.0
+      },
+      {
+       "x": 195,
+       "y": 1939.0,
+       "w": 260,
+       "h": 25.0
+      },
+      {
+       "x": 194,
+       "y": 1971.5,
+       "w": 262,
+       "h": 25.0
+      }
+     ],
+     "source": "Are you sure you're okay? That guy is dangerous.",
+     "translation": "Ты точно в порядке? Этот парень опасен.",
+     "kind": "bubble",
+     "bg": [
+      250,
+      250,
+      248
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "82a540be",
+     "box": {
+      "x": 553,
+      "y": 1944.0,
+      "w": 234,
+      "h": 49.0
+     },
+     "lines": [
+      {
+       "x": 553,
+       "y": 1944.0,
+       "w": 234,
+       "h": 49.0
+      }
+     ],
+     "source": "BANG!",
+     "translation": "БАХ!",
+     "kind": "free",
+     "bg": [
+      195,
+      176,
+      201
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "5668eb50",
+     "box": {
+      "x": 233,
+      "y": 2219.0,
+      "w": 334,
+      "h": 25.0
+     },
+     "lines": [
+      {
+       "x": 233,
+       "y": 2219.0,
+       "w": 334,
+       "h": 25.0
+      }
+     ],
+     "source": "He is not coming back.",
+     "translation": "Он не вернётся.",
+     "kind": "box",
+     "bg": [
+      25,
+      25,
+      30
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "aec3ee32",
+     "box": {
+      "x": 160,
+      "y": 2432.8,
+      "w": 160,
+      "h": 57.5
+     },
+     "lines": [
+      {
+       "x": 164,
+       "y": 2432.8,
+       "w": 152,
+       "h": 20.0
+      },
+      {
+       "x": 160,
+       "y": 2465.2,
+       "w": 160,
+       "h": 25.0
+      }
+     ],
+     "source": "Where are you going?",
+     "translation": "Куда ты собрался?",
+     "kind": "bubble",
+     "bg": [
+      255,
+      255,
+      255
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "4e6c87d3",
+     "box": {
+      "x": 54,
+      "y": 2665.0,
+      "w": 312,
+      "h": 19.0
+     },
+     "lines": [
+      {
+       "x": 54,
+       "y": 2665.0,
+       "w": 312,
+       "h": 19.0
+      }
+     ],
+     "source": "THE NORTHERN GATE",
+     "translation": "СЕВЕРНЫЕ ВОРОТА",
+     "kind": "box",
+     "bg": [
+      35,
+      30,
+      45
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "356edd30",
+     "box": {
+      "x": 501,
+      "y": 2702.8,
+      "w": 178,
+      "h": 52.5
+     },
+     "lines": [
+      {
+       "x": 501,
+       "y": 2702.8,
+       "w": 178,
+       "h": 25.0
+      },
+      {
+       "x": 515,
+       "y": 2735.2,
+       "w": 150,
+       "h": 20.0
+      }
+     ],
+     "source": "I told you to wait here!",
+     "translation": "Я же сказал ждать здесь!",
+     "kind": "bubble",
+     "bg": [
+      255,
+      255,
+      255
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "4f74c7dd",
+     "box": {
+      "x": 194,
+      "y": 3057.5,
+      "w": 262,
+      "h": 89.0
+     },
+     "lines": [
+      {
+       "x": 232,
+       "y": 3057.5,
+       "w": 186,
+       "h": 24.0
+      },
+      {
+       "x": 195,
+       "y": 3089.0,
+       "w": 260,
+       "h": 25.0
+      },
+      {
+       "x": 194,
+       "y": 3121.5,
+       "w": 262,
+       "h": 25.0
+      }
+     ],
+     "source": "Are you sure you're okay? That guy is dangerous.",
+     "translation": "Ты точно в порядке? Этот парень опасен.",
+     "kind": "bubble",
+     "bg": [
+      250,
+      250,
+      248
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "2dcb501c",
+     "box": {
+      "x": 553,
+      "y": 3094.0,
+      "w": 234,
+      "h": 49.0
+     },
+     "lines": [
+      {
+       "x": 553,
+       "y": 3094.0,
+       "w": 234,
+       "h": 49.0
+      }
+     ],
+     "source": "BANG!",
+     "translation": "БАХ!",
+     "kind": "free",
+     "bg": [
+      195,
+      176,
+      201
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "004e758d",
+     "box": {
+      "x": 233,
+      "y": 3369.0,
+      "w": 334,
+      "h": 25.0
+     },
+     "lines": [
+      {
+       "x": 233,
+       "y": 3369.0,
+       "w": 334,
+       "h": 25.0
+      }
+     ],
+     "source": "He is not coming back.",
+     "translation": "Он не вернётся.",
+     "kind": "box",
+     "bg": [
+      25,
+      25,
+      30
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    }
+   ]
+  },
+  {
+   "file": "04_tilt_en.png",
+   "status": "done",
+   "error": "",
+   "blocks": [
+    {
+     "id": "384991ff",
+     "box": {
+      "x": 98,
+      "y": 109,
+      "w": 242,
+      "h": 103
+     },
+     "lines": [
+      {
+       "x": 98,
+       "y": 109,
+       "w": 242,
+       "h": 78
+      },
+      {
+       "x": 176,
+       "y": 158,
+       "w": 106,
+       "h": 54
+      }
+     ],
+     "source": "Where are you going?",
+     "translation": "Куда ты собрался?",
+     "kind": "bubble",
+     "bg": [
+      252,
+      252,
+      250
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 15.0,
+     "src_angle": 15.0,
+     "line_h": 29.0,
+     "manual": false
+    },
+    {
+     "id": "d35e851f",
+     "box": {
+      "x": 497,
+      "y": 123,
+      "w": 207,
+      "h": 127
+     },
+     "lines": [
+      {
+       "x": 497,
+       "y": 123,
+       "w": 207,
+       "h": 94
+      },
+      {
+       "x": 502,
+       "y": 170,
+       "w": 173,
+       "h": 80
+      }
+     ],
+     "source": "I told you to wait here!",
+     "translation": "Я же сказал ждать здесь!",
+     "kind": "bubble",
+     "bg": [
+      252,
+      252,
+      250
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": -20.0,
+     "src_angle": -20.0,
+     "line_h": 27.5,
+     "manual": false
+    },
+    {
+     "id": "a74ca4d4",
+     "box": {
+      "x": 119,
+      "y": 423,
+      "w": 221,
+      "h": 67
+     },
+     "lines": [
+      {
+       "x": 157,
+       "y": 423,
+       "w": 148,
+       "h": 23
+      },
+      {
+       "x": 119,
+       "y": 461,
+       "w": 221,
+       "h": 29
+      }
+     ],
+     "source": "He is not coming back.",
+     "translation": "Он не вернётся.",
+     "kind": "bubble",
+     "bg": [
+      252,
+      252,
+      250
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 0.0,
+     "src_angle": 0.0,
+     "line_h": 0.0,
+     "manual": false
+    },
+    {
+     "id": "cd84fb53",
+     "box": {
+      "x": 474,
+      "y": 436,
+      "w": 284,
+      "h": 68
+     },
+     "lines": [
+      {
+       "x": 474,
+       "y": 436,
+       "w": 284,
+       "h": 68
+      }
+     ],
+     "source": "THE NORTHERN GATE",
+     "translation": "СЕВЕРНЫЕ ВОРОТА",
+     "kind": "box",
+     "bg": [
+      35,
+      30,
+      45
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": -10.0,
+     "src_angle": -10.0,
+     "line_h": 18.0,
+     "manual": false
+    },
+    {
+     "id": "7d394ebf",
+     "box": {
+      "x": 144,
+      "y": 690,
+      "w": 229,
+      "h": 167
+     },
+     "lines": [
+      {
+       "x": 161,
+       "y": 690,
+       "w": 152,
+       "h": 95
+      },
+      {
+       "x": 144,
+       "y": 695,
+       "w": 215,
+       "h": 136
+      },
+      {
+       "x": 161,
+       "y": 728,
+       "w": 212,
+       "h": 129
+      }
+     ],
+     "source": "Are you sure you're okay? That guy is dangerous.",
+     "translation": "Ты точно в порядке? Этот парень опасен.",
+     "kind": "bubble",
+     "bg": [
+      252,
+      252,
+      250
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 30.0,
+     "src_angle": 30.0,
+     "line_h": 23.0,
+     "manual": false
+    },
+    {
+     "id": "d19167ac",
+     "box": {
+      "x": 473,
+      "y": 692,
+      "w": 229,
+      "h": 135
+     },
+     "lines": [
+      {
+       "x": 473,
+       "y": 692,
+       "w": 229,
+       "h": 135
+      }
+     ],
+     "source": "BANG!",
+     "translation": "БАХ!",
+     "kind": "free",
+     "bg": [
+      132,
+      135,
+      162
+     ],
+     "lang": "en",
+     "enabled": true,
+     "clean": "auto",
+     "area": null,
+     "size": 0,
+     "color": "",
+     "outline": "auto",
+     "font": "",
+     "angle": 22.0,
+     "src_angle": 22.0,
+     "line_h": 58.0,
+     "manual": false
+    }
+   ]
+  }
+ ]
+}
