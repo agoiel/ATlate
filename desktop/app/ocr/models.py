@@ -42,7 +42,7 @@ class OcrModuleInfo:
 OCR_MODULES: dict[str, OcrModuleInfo] = {
     "detector": OcrModuleInfo(
         id="detector",
-        title="Детектор текста (PP-OCRv3)",
+        title="PP-OCRv3 detector",
         repo="monkt/paddleocr-onnx",
         mb=3,
         files=(
@@ -53,7 +53,7 @@ OCR_MODULES: dict[str, OcrModuleInfo] = {
     ),
     "manga_ocr": OcrModuleInfo(
         id="manga_ocr",
-        title="Японская манга (manga-ocr)",
+        title="manga-ocr",
         repo="l0wgear/manga-ocr-2025-onnx",
         mb=141,
         files=(
@@ -66,7 +66,7 @@ OCR_MODULES: dict[str, OcrModuleInfo] = {
     ),
     "paddle_ko": OcrModuleInfo(
         id="paddle_ko",
-        title="Корейский (PP-OCRv5)",
+        title="PP-OCRv5 Korean",
         repo="monkt/paddleocr-onnx",
         mb=14,
         files=(
@@ -77,7 +77,7 @@ OCR_MODULES: dict[str, OcrModuleInfo] = {
     ),
     "paddle_zh": OcrModuleInfo(
         id="paddle_zh",
-        title="Китайский (PP-OCRv5)",
+        title="PP-OCRv5 Chinese",
         repo="monkt/paddleocr-onnx",
         mb=85,
         files=(
@@ -88,7 +88,7 @@ OCR_MODULES: dict[str, OcrModuleInfo] = {
     ),
     "paddle_latin": OcrModuleInfo(
         id="paddle_latin",
-        title="Латиница / Английский (PP-OCRv5)",
+        title="PP-OCRv5 Latin",
         repo="monkt/paddleocr-onnx",
         mb=8,
         files=(

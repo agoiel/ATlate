@@ -48,7 +48,7 @@ class SyncTest {
                  "context": "I am a hunter.", "context_tr": "Я охотник.", "title": "Solo", "added": 1000}
               ],
               "titles": [
-                {"id": "t1", "name": "Solo", "glossary": "solo.json", "updated": 1000000,
+                {"id": "t1", "name": "Solo", "glossary": "solo.json", "updated": 1700000100000,
                  "history": [["안녕", "Привет"]], "cache": {"k1": "v1"}}
               ]
             }
@@ -82,7 +82,7 @@ class SyncTest {
                  "context": "", "context_tr": "", "title": "Solo", "added": 1500}
               ],
               "titles": [
-                {"id": "t_pc", "name": "solo", "glossary": "solo.json", "updated": 2000,
+                {"id": "t_pc", "name": "solo", "glossary": "solo.json", "updated": 1700000200,
                  "history": [["안녕", "Привет"], ["가자", "Пошли"]], "cache": {"k2": "v2"}}
               ]
             }
@@ -112,7 +112,7 @@ class SyncTest {
         assertEquals(1, titles.length())
         val t0 = titles.getJSONObject(0)
         assertEquals(2, t0.getJSONArray("history").length())
-        assertEquals(2000L, t0.getLong("updated"))
+        assertEquals(1700000200L, t0.getLong("updated"))
         assertTrue(t0.getJSONObject("cache").has("k1"))
         assertTrue(t0.getJSONObject("cache").has("k2"))
 

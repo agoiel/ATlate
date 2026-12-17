@@ -42,6 +42,15 @@ class _OcrDownload(QObject):
             self.done.emit(self.module_id, err)
 
 
+def _module_title(mod_id: str) -> str:
+    return {
+        "manga_ocr": tr("Японская манга (manga-ocr)"),
+        "paddle_ko": tr("Корейский (PP-OCRv5)"),
+        "paddle_zh": tr("Китайский (PP-OCRv5)"),
+        "paddle_latin": tr("Латиница / Английский (PP-OCRv5)"),
+    }.get(mod_id, mod_id)
+
+
 class OcrModelsPanel(QWidget):
     """Список скачиваемых ONNX-модулей (manga-ocr, PP-OCRv5) с прогрессом и удалением."""
 
@@ -59,14 +68,13 @@ class OcrModelsPanel(QWidget):
                                  "Скачайте нужные языки — для нескачанных сработает Windows OCR.")))
 
         for mod_id in ocr_models.USER_MODULES:
-            info = ocr_models.OCR_MODULES[mod_id]
             row = QWidget()
             rl = QHBoxLayout(row)
             rl.setContentsMargins(0, 2, 0, 2)
             rl.setSpacing(8)
             col = QVBoxLayout()
             col.setSpacing(0)
-            col.addWidget(label(tr(info.title)))
+            col.addWidget(label(_module_title(mod_id)))
             st = caption("")
             col.addWidget(st)
             rl.addLayout(col, 1)

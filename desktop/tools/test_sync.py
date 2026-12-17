@@ -57,7 +57,7 @@ def test_merge_rules() -> None:
              "context": "I am a hunter.", "context_tr": "Я охотник.", "title": "Solo", "added": 1000},
         ],
         "titles": [
-            {"id": "t1", "name": "Solo", "glossary": "solo.json", "updated": 1000,
+            {"id": "t1", "name": "Solo", "glossary": "solo.json", "updated": 1_700_000_100,
              "history": [["안녕", "Привет"]], "cache": {"k1": "v1"}},
         ],
     }
@@ -86,7 +86,7 @@ def test_merge_rules() -> None:
              "context": "", "context_tr": "", "title": "Solo", "added": 1500},
         ],
         "titles": [
-            {"id": "t_android", "name": "solo", "glossary": "solo.json", "updated": 2000_000,
+            {"id": "t_android", "name": "solo", "glossary": "solo.json", "updated": 1_700_000_200_000,
              "history": [["안녕", "Привет"], ["가자", "Пошли"]], "cache": {"k2": "v2"}},
         ],
     }
@@ -114,7 +114,7 @@ def test_merge_rules() -> None:
     t0 = merged["titles"][0]
     check("merge: тайтл сопоставлен по имени, история без дублей, ms→s нормализовано",
           len(merged["titles"]) == 1 and len(t0["history"]) == 2
-          and t0["updated"] == 2000 and set(t0["cache"].keys()) == {"k1", "k2"}
+          and t0["updated"] == 1_700_000_200 and set(t0["cache"].keys()) == {"k1", "k2"}
           and stats.glossaries_added == 1 and stats.vocab_added == 1 and stats.title_lines_added == 1,
           str((t0, stats)))
 
