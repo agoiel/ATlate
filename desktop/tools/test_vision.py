@@ -190,7 +190,7 @@ def test_pipeline_and_studio_full_vision() -> None:
 
     pipe = Pipeline(cfg)
     pipe._translator = FakeVisionLLM()
-    pipe._translator_key = "fake"
+    pipe._translator_key = "gemini"
 
     page_img = Image.new("RGB", (800, 1000), (255, 255, 255))
     res = pipe.process(page_img, translate=True)
