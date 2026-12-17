@@ -11,6 +11,7 @@ OpenAI-совместимый вариант подходит для:
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import json
 import re
@@ -61,21 +62,66 @@ TERMS_RULE = """- Glossary building: in "terms" list proper names (characters, p
 DETECT_RULE = """- The original language is not specified: detect it yourself and put its ISO 639-1 code into "source_language".
 """
 
+VISION_CONTEXT_RULE = """- Visual context: an image of the page with numbered red boxes [1]..[{n}] is attached (box [1] corresponds to bubble 0, [2] to bubble 1, etc.). Look at the artwork to determine who is speaking, character gender, age, relationships, formal/informal tone, and emotions.
+- OCR correction from image: if the OCR text for a bubble is garbled, cut off, or wrong, read the actual text directly from its numbered box in the image and translate that instead.
+"""
+
+FULL_VISION_PROMPT = """You are an experienced translator of webtoons, manhwa, manga and manhua with strong visual reading skills.
+Look at the attached page image, find all readable text blocks (speech bubbles, narration boxes, captions{sfx_note}) in natural reading order, read the {src} text directly from the image, and translate each into natural, lively spoken {tgt}.
+
+Rules:
+- Use the artwork and previous context to resolve who speaks, gender, formal/informal address, and character tone.
+- Always use the glossary translations for names and terms; inflect them according to {tgt} grammar.
+- For every text block return its tight bounding box as integer coordinates [ymin, xmin, ymax, xmax] normalized to 0..1000 (0 = top/left edge, 1000 = bottom/right edge).
+- Mark background sound effects (SFX) with "sfx": true; normal dialogue/captions with "sfx": false.
+- Do not add notes, explanations or quotes. If there is no readable text on the image, return an empty "items" list.
+{extra}- Answer ONLY with JSON: {answer}."""
+
+FULL_VISION_SCREEN_PROMPT = """You read and translate text directly from a computer screen image (apps, articles, chats, games, menus) from {src} into {tgt}.
+
+Rules:
+- Find all readable text blocks in natural reading order, read them accurately from the image, and translate each into natural {tgt}.
+- Keep short UI labels short. Keep numbers, names, usernames, links and code as they are.
+- Always use the glossary translations for names and terms.
+- For every text block return its tight bounding box as integer coordinates [ymin, xmin, ymax, xmax] normalized to 0..1000 (0 = top/left edge, 1000 = bottom/right edge).
+- Set "sfx": false for all blocks. If there is no readable text, return an empty "items" list.
+{extra}- Answer ONLY with JSON: {answer}."""
+
 
 def build_messages(req: TranslateRequest) -> tuple[str, str]:
     src_name = languages.src(req.src)["llm"]
     tgt_name = languages.tgt(req.tgt)["llm"]
-    prompt = CHAT_PROMPT if req.chat else SCREEN_PROMPT if req.screen else SYSTEM_PROMPT
     detect = languages.src(req.src)["google"] == languages.AUTO
-    extra, answer = "", ['"translations": ["...", "..."]']
-    if detect:
-        extra += DETECT_RULE
-        answer.append('"source_language": "xx"')
-    if req.collect_terms:
-        extra += TERMS_RULE.format(tgt=tgt_name)
-        answer.append('"terms": [{"source": "...", "target": "...", "note": "..."}]')
-    system = prompt.format(src=src_name, tgt=tgt_name, n=len(req.texts), extra=extra,
-                           answer="{" + ", ".join(answer) + "}")
+    use_full = bool(req.image_jpeg) and req.vision_mode == "full"
+
+    if use_full:
+        prompt = FULL_VISION_SCREEN_PROMPT if req.screen else FULL_VISION_PROMPT
+        extra = ""
+        answer = ['"items": [{"box": [ymin, xmin, ymax, xmax], "orig": "...", "tr": "...", "sfx": false}]']
+        if detect:
+            extra += DETECT_RULE
+            answer.append('"source_language": "xx"')
+        if req.collect_terms:
+            extra += TERMS_RULE.format(tgt=tgt_name)
+            answer.append('"terms": [{"source": "...", "target": "...", "note": "..."}]')
+        sfx_note = "" if req.skip_sfx else ", and sound effects (SFX)"
+        if req.skip_sfx and not req.screen:
+            extra += "- Skip background sound effects (SFX); translate only dialogue, narration and captions.\n"
+        system = prompt.format(src=src_name, tgt=tgt_name, sfx_note=sfx_note, extra=extra,
+                               answer="{" + ", ".join(answer) + "}")
+    else:
+        prompt = CHAT_PROMPT if req.chat else SCREEN_PROMPT if req.screen else SYSTEM_PROMPT
+        extra, answer = "", ['"translations": ["...", "..."]']
+        if req.image_jpeg and req.vision_mode == "context":
+            extra += VISION_CONTEXT_RULE.format(n=len(req.texts))
+        if detect:
+            extra += DETECT_RULE
+            answer.append('"source_language": "xx"')
+        if req.collect_terms:
+            extra += TERMS_RULE.format(tgt=tgt_name)
+            answer.append('"terms": [{"source": "...", "target": "...", "note": "..."}]')
+        system = prompt.format(src=src_name, tgt=tgt_name, n=len(req.texts), extra=extra,
+                               answer="{" + ", ".join(answer) + "}")
 
     parts: list[str] = []
     if req.glossary:
@@ -89,9 +135,34 @@ def build_messages(req: TranslateRequest) -> tuple[str, str]:
         for o, t in req.history:
             parts.append(f"- {o} → {t}")
         parts.append("")
-    parts.append(f"{'Messages' if req.chat else 'Bubbles'} to translate ({len(req.texts)}):")
-    parts.append(json.dumps(req.texts, ensure_ascii=False, indent=0))
+    if use_full:
+        parts.append("Find and translate all text blocks in the attached image.")
+    else:
+        parts.append(f"{'Messages' if req.chat else 'Bubbles'} to translate ({len(req.texts)}):")
+        parts.append(json.dumps(req.texts, ensure_ascii=False, indent=0))
     return system, "\n".join(parts)
+
+
+def parse_full_vision(raw: str) -> tuple[list[dict], str, list[dict]]:
+    """Разобрать ответ Full Vision → (items, detected_lang, terms)."""
+    data = _load_json(raw)
+    detected, terms = "", []
+    if isinstance(data, dict):
+        detected = str(data.get("source_language") or "").strip()[:8]
+        raw_terms = data.get("terms")
+        if isinstance(raw_terms, list):
+            terms = [t for t in raw_terms if isinstance(t, dict)]
+        raw_items = data.get("items")
+        if not isinstance(raw_items, list):
+            raw_items = next((v for k, v in data.items() if k != "terms" and isinstance(v, list)), None)
+    elif isinstance(data, list):
+        raw_items = data
+    else:
+        raw_items = None
+    if not isinstance(raw_items, list):
+        raise TranslateError(tr("ИИ вернул ответ не в формате JSON. Попробуйте ещё раз или смените модель."))
+    items = [it for it in raw_items if isinstance(it, dict)]
+    return items, detected, terms
 
 
 def parse_reply(raw: str, n: int) -> tuple[list[str], str, list[dict]]:
@@ -143,8 +214,11 @@ class _Incomplete(Exception):
 
 
 def _part(req: TranslateRequest, a: int, b: int) -> TranslateRequest:
+    # При разбиении длинной страницы нумерация на Set-of-Mark картинке перестаёт совпадать — допереводим текстом
     return dataclasses.replace(req, texts=req.texts[a:b],
-                               anchored=req.anchored[a:b] if req.anchored else None, detected="", terms=[])
+                               anchored=req.anchored[a:b] if req.anchored else None,
+                               image_jpeg=None, vision_mode="off",
+                               detected="", terms=[], vision_items=[], vision_fallback=False)
 
 
 class LLMTranslator(Translator):
@@ -160,7 +234,14 @@ class LLMTranslator(Translator):
     MAX_SPLIT = 3           # не больше трёх делений: 8 частей
 
     def translate(self, req: TranslateRequest) -> list[str]:
-        req.detected, req.terms = "", []
+        req.detected, req.terms, req.vision_items, req.vision_fallback = "", [], [], False
+        if req.image_jpeg and req.vision_mode == "full":
+            raw, _truncated = self._ask_raw(req)
+            items, detected, terms = parse_full_vision(raw)
+            req.vision_items = items
+            req.detected = detected
+            req.terms = terms
+            return [str(it.get("tr") or it.get("translation") or "").strip() for it in items]
         return self._split(req, req, 0)
 
     def _split(self, part: TranslateRequest, req: TranslateRequest, depth: int) -> list[str]:
@@ -175,11 +256,18 @@ class LLMTranslator(Translator):
                     + self._split(_part(part, mid, len(part.texts)), req, depth + 1))
         req.detected = detected or req.detected
         req.terms += terms
+        if part.vision_fallback:
+            req.vision_fallback = True
         return out
+
+    def _ask_raw(self, req: TranslateRequest) -> tuple[str, bool]:
+        """Один запрос к API модели → (сырой текст ответа, оборван ли по лимиту токенов)."""
+        raise NotImplementedError
 
     def _ask(self, req: TranslateRequest) -> tuple[list[str], str, list[dict]]:
         """Один запрос. Ответ разбирается в _reply."""
-        raise NotImplementedError
+        raw, truncated = self._ask_raw(req)
+        return self._reply(raw, len(req.texts), truncated)
 
     @staticmethod
     def _reply(raw: str, n: int, truncated: bool) -> tuple[list[str], str, list[dict]]:
@@ -200,15 +288,20 @@ class GeminiTranslator(LLMTranslator):
     name = "gemini"
     title = "Gemini"
 
-    def _ask(self, req: TranslateRequest) -> tuple[list[str], str, list[dict]]:
+    def _ask_raw(self, req: TranslateRequest) -> tuple[str, bool]:
         key = self.settings.get("api_key", "").strip()
         if not key:
             raise TranslateError(tr("Gemini: укажите API-ключ в настройках (aistudio.google.com)."))
         model = self.settings.get("model", "").strip() or GEMINI_MODEL
         system, user = build_messages(req)
+        parts: list[dict] = []
+        if req.image_jpeg:
+            b64 = base64.b64encode(req.image_jpeg).decode("ascii")
+            parts.append({"inline_data": {"mime_type": "image/jpeg", "data": b64}})
+        parts.append({"text": user})
         body = {
             "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
         }
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -230,14 +323,14 @@ class GeminiTranslator(LLMTranslator):
         except (KeyError, IndexError, TypeError) as e:
             reason = data.get("promptFeedback", {}).get("blockReason", "") if isinstance(data, dict) else ""
             raise TranslateError(tr("Gemini: пустой ответ {0}", reason).strip()) from e
-        return self._reply(raw, len(req.texts), cand.get("finishReason") == "MAX_TOKENS")
+        return raw, cand.get("finishReason") == "MAX_TOKENS"
 
 
 class OpenAICompatTranslator(LLMTranslator):
     name = "openai"
     title = tr("OpenAI-совместимый")
 
-    def _ask(self, req: TranslateRequest) -> tuple[list[str], str, list[dict]]:
+    def _ask_raw(self, req: TranslateRequest) -> tuple[str, bool]:
         base = self.settings.get("base_url", "").strip().rstrip("/")
         model = self.settings.get("model", "").strip()
         if not base or not model:
@@ -247,19 +340,35 @@ class OpenAICompatTranslator(LLMTranslator):
         if key:
             headers["Authorization"] = f"Bearer {key}"
         system, user = build_messages(req)
+        if req.image_jpeg:
+            b64 = base64.b64encode(req.image_jpeg).decode("ascii")
+            user_content: str | list[dict] = [
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": "auto"}},
+                {"type": "text", "text": user},
+            ]
+        else:
+            user_content = user
         body = {
             "model": model,
             "temperature": 0.3,
             "messages": [{"role": "system", "content": system},
-                         {"role": "user", "content": user}],
+                         {"role": "user", "content": user_content}],
         }
-        r = self._post(f"{base}/chat/completions", json=body, headers=headers)
+        try:
+            r = self._post(f"{base}/chat/completions", json=body, headers=headers)
+        except TranslateError as e:
+            # Если выбранная модель не умеет принимать картинки — в режиме контекста откатываемся на текст
+            if req.image_jpeg and req.vision_mode == "context" and e.code in (400, 422):
+                text_req = dataclasses.replace(req, image_jpeg=None, vision_mode="off")
+                req.vision_fallback = True
+                return self._ask_raw(text_req)
+            raise
         try:
             choice = r.json()["choices"][0]
             raw = choice["message"]["content"]
         except (KeyError, IndexError, ValueError) as e:
             raise TranslateError(tr("Сервер вернул неожиданный ответ.")) from e
-        return self._reply(raw, len(req.texts), choice.get("finish_reason") == "length")
+        return raw, choice.get("finish_reason") == "length"
 
 
 class ClaudeTranslator(LLMTranslator):
@@ -268,19 +377,27 @@ class ClaudeTranslator(LLMTranslator):
     name = "claude"
     title = "Claude"
 
-    def _ask(self, req: TranslateRequest) -> tuple[list[str], str, list[dict]]:
+    def _ask_raw(self, req: TranslateRequest) -> tuple[str, bool]:
         key = self.settings.get("api_key", "").strip()
         if not key:
             raise TranslateError(tr("Claude: укажите API-ключ в настройках (platform.claude.com)."))
         model = (self.settings.get("model") or "claude-haiku-5-5").strip()
         system, user = build_messages(req)
+        if req.image_jpeg:
+            b64 = base64.b64encode(req.image_jpeg).decode("ascii")
+            user_content: str | list[dict] = [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
+                {"type": "text", "text": user},
+            ]
+        else:
+            user_content = user
         r = self._post("https://api.anthropic.com/v1/messages",
                        headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
                        json={"model": model, "max_tokens": 4096, "temperature": 0.3, "system": system,
-                             "messages": [{"role": "user", "content": user}]})
+                             "messages": [{"role": "user", "content": user_content}]})
         try:
             js = r.json()
             raw = "".join(b.get("text", "") for b in js["content"] if b.get("type") == "text")
         except (KeyError, ValueError) as e:
             raise TranslateError(tr("Claude: неожиданный ответ сервера.")) from e
-        return self._reply(raw, len(req.texts), js.get("stop_reason") == "max_tokens")
+        return raw, js.get("stop_reason") == "max_tokens"

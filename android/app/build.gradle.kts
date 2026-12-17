@@ -111,6 +111,8 @@ dependencies {
     implementation("com.google.mlkit:translate:17.0.3")
     // какой язык у текста на латинице — для офлайн-перевода «Латиницы» (модель в сервисах Google Play)
     implementation("com.google.android.gms:play-services-mlkit-language-id:17.0.0")
+    // сканер QR-кода для синхронизации с ПК (через Google Play Services, без разрешения CAMERA)
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

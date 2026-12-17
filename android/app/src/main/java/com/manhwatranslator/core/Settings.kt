@@ -54,6 +54,9 @@ class Settings(ctx: Context) {
     var papagoSecret by str("papago_secret", "")
     var claudeKey by str("claude_key", "")
     var claudeModel by str("claude_model", "claude-haiku-5-5")
+    /** Vision-режим для ИИ: off | context (Set-of-Mark) | full (ИИ вместо OCR) */
+    var visionMode by str("vision_mode", Vision.OFF)
+    var visionMaxSide by int("vision_max_side", Vision.MAX_SIDE)
 
     var bubbleGap by float("bubble_gap", 1.1f)
     /** Сколько проходов распознавания: 1 — быстрый, 2 — тщательный, 3 — максимальный */

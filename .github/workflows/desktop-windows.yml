@@ -54,6 +54,24 @@ jobs:
           $code = $LASTEXITCODE
           Write-Host "python exit code: $code"
           exit $code
+      - name: Vision mode (Set-of-Mark, Full Vision, webtoon tiling, multimodal LLMs)
+        run: |
+          python -X faulthandler tools/test_vision.py ../out/vision
+          $code = $LASTEXITCODE
+          Write-Host "python exit code: $code"
+          exit $code
+      - name: Sync (PC <-> Android merge, local Wi-Fi server, QR code, .atlate.json)
+        run: |
+          python -X faulthandler tools/test_sync.py ../out/sync
+          $code = $LASTEXITCODE
+          Write-Host "python exit code: $code"
+          exit $code
+      - name: Manga ONNX OCR (detector postprocessing, CTC, manga-ocr tokens, SHA-256 downloader)
+        run: |
+          python -X faulthandler tools/test_onnx_ocr.py ../out/onnx_ocr
+          $code = $LASTEXITCODE
+          Write-Host "python exit code: $code"
+          exit $code
       - name: Interface language (English everywhere, follows the system language)
         run: |
           python -X faulthandler tools/test_i18n.py ../out/i18n

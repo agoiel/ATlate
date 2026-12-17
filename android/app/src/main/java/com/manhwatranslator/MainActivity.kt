@@ -23,7 +23,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.manhwatranslator.core.DevLog
+import com.manhwatranslator.core.Sync
 import com.manhwatranslator.core.Enhance
 import com.manhwatranslator.core.Glossary
 import com.manhwatranslator.core.History
@@ -33,6 +37,7 @@ import com.manhwatranslator.core.tr
 import com.manhwatranslator.core.trf
 import com.manhwatranslator.core.Languages
 import com.manhwatranslator.core.Ocr
+import com.manhwatranslator.core.Vision
 import com.manhwatranslator.core.PageResult
 import com.manhwatranslator.core.Pipeline
 import com.manhwatranslator.core.Settings
@@ -53,6 +58,8 @@ class MainActivity : Activity() {
         private const val REQ_CAPTURE = 1
         private const val REQ_PICK = 2
         private const val REQ_NOTIF = 3
+        private const val REQ_SYNC_EXPORT = 4
+        private const val REQ_SYNC_IMPORT = 5
     }
 
     private lateinit var s: Settings
@@ -461,6 +468,27 @@ class MainActivity : Activity() {
             }
             "offline" -> buildOffline(::note)
         }
+        if (key == "gemini" || key == "claude" || key == "openai") {
+            val vmode = Vision.normalizeMode(s.visionMode)
+            val vdd = Dropdown(this, tr("ВИЗУАЛЬНЫЙ КОНТЕКСТ (VISION)"), listOf(
+                Dropdown.Item(Vision.OFF, tr("Выкл (только текст)"),
+                    tr("Быстрее и дешевле — в ИИ уходит только распознанный текст"), ""),
+                Dropdown.Item(Vision.CONTEXT, tr("Контекст по картинке"),
+                    tr("ИИ видит страницу с номерами облаков: пол, тон и правка ошибок OCR"), ""),
+                Dropdown.Item(Vision.FULL, tr("Полный Vision (без OCR)"),
+                    tr("ИИ сам ищет текст и звуки (SFX); точные рамки лучше всего у Gemini и Qwen-VL"), ""),
+            )) { chosen ->
+                s.visionMode = chosen
+                selectTranslator(key)
+            }
+            vdd.select(vmode)
+            keysBox.addView(vdd, lp().margins(this, top = 14))
+            if (vmode == Vision.FULL) {
+                note(tr("В режиме Live отправка картинок заметно увеличивает расход токенов API. Для точных рамок лучше всего подходят Gemini и Qwen-VL."))
+            } else if (vmode == Vision.CONTEXT) {
+                note(tr("В режиме Live отправка картинок заметно увеличивает расход токенов API."))
+            }
+        }
     }
 
     /** Офлайн-переводчик: какие языки скачаны, кнопка «Скачать языки», удаление. */
@@ -555,6 +583,9 @@ class MainActivity : Activity() {
         card.addView(autoGloss, lp().margins(this, top = 6))
         autoGlossHint = ui.caption("")
         card.addView(autoGlossHint, lp().margins(this, top = 2))
+        val syncBtn = PillButton(this, tr("Синхронизация с ПК"), R.drawable.ic_refresh, PillStyle.TONAL, 44)
+        syncBtn.onClick { openSyncMenu() }
+        card.addView(syncBtn, lp().margins(this, top = 12))
         return card
     }
 
@@ -970,8 +1001,160 @@ class MainActivity : Activity() {
                 main.postDelayed({ updateRunning(); moveTaskToBack(true) }, 400)
             }
             REQ_PICK -> data?.data?.let { translateImage(it) }
+            REQ_SYNC_EXPORT -> if (resultCode == RESULT_OK) data?.data?.let { exportSyncFile(it) }
+            REQ_SYNC_IMPORT -> if (resultCode == RESULT_OK) data?.data?.let { importSyncFile(it) }
         }
     }
+
+    // ---------------------------------------------------------------- синхронизация с ПК
+    private fun openSyncMenu() {
+        val actions = arrayOf(
+            tr("Сканировать QR-код (Wi-Fi)"),
+            tr("Ввести адрес и код вручную (Wi-Fi)"),
+            tr("Экспорт в файл (.atlate.json)"),
+            tr("Импорт из файла (.atlate.json)"),
+        )
+        AlertDialog.Builder(this)
+            .setTitle(tr("Синхронизация с ПК"))
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0 -> scanSyncQr()
+                    1 -> askManualSync()
+                    2 -> {
+                        val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/json")
+                            .putExtra(Intent.EXTRA_TITLE, "atlate-sync.atlate.json")
+                        startActivityForResult(i, REQ_SYNC_EXPORT)
+                    }
+                    3 -> {
+                        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("*/*")
+                        startActivityForResult(i, REQ_SYNC_IMPORT)
+                    }
+                }
+            }
+            .setNegativeButton(tr("Отмена"), null)
+            .show()
+    }
+
+    private fun scanSyncQr() {
+        val opts = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+        GmsBarcodeScanning.getClient(this, opts).startScan()
+            .addOnSuccessListener { barcode ->
+                val raw = barcode.rawValue.orEmpty()
+                val ep = try {
+                    Sync.parseSyncUri(raw)
+                } catch (_: Exception) {
+                    toast(tr("Это не QR-код синхронизации ATlate"))
+                    return@addOnSuccessListener
+                }
+                runWifiSync(ep.host, ep.port, token = ep.token, pin = "")
+            }
+            .addOnFailureListener {
+                toast(tr("Сканер QR недоступен — выберите «Ввести адрес и код вручную»"))
+            }
+    }
+
+    private fun askManualSync() {
+        val box = ui.vertical().apply { setPadding(dp(20), dp(12), dp(20), dp(4)) }
+        var addr = ""
+        var pin = ""
+        box.addView(Field(this, tr("Адрес ПК (IP:порт)"), "", "192.168.1.10:54321") { addr = it.trim() })
+        box.addView(Field(this, tr("Код синхронизации"), "", "123456") { pin = it.trim() }, lp().margins(this, top = 10))
+        AlertDialog.Builder(this)
+            .setTitle(tr("Синхронизация по Wi-Fi"))
+            .setView(box)
+            .setPositiveButton(tr("Синхронизировать")) { _, _ ->
+                val parts = addr.removePrefix("http://").removePrefix("atlate-sync://").split(":")
+                val host = parts.getOrNull(0)?.trim().orEmpty()
+                val port = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0
+                if (host.isEmpty() || port <= 0 || pin.isEmpty()) {
+                    toast(tr("Укажите адрес в виде IP:порт и 6-значный код с экрана ПК"))
+                    return@setPositiveButton
+                }
+                runWifiSync(host, port, token = "", pin = pin)
+            }
+            .setNegativeButton(tr("Отмена"), null)
+            .show()
+    }
+
+    private fun runWifiSync(host: String, port: Int, token: String, pin: String) {
+        val progress = Dialogs.progress(this, tr("Синхронизирую с ПК…"))
+        thread(isDaemon = true, name = "atlate-sync") {
+            val result = try {
+                Result.success(Sync.syncOverWifi(this, host, port, token = token, pin = pin))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                if (progress.isShowing) progress.dismiss()
+                result.onSuccess { stats ->
+                    refreshGlossary()
+                    notifyContextChanged()
+                    toast(formatSyncStats(stats))
+                }.onFailure { e ->
+                    toast(e.message ?: tr("Не удалось подключиться к ПК. Проверьте, что оба устройства в одной сети Wi-Fi."))
+                }
+            }
+        }
+    }
+
+    private fun exportSyncFile(uri: Uri) {
+        thread(isDaemon = true, name = "atlate-sync-exp") {
+            val ok = try {
+                val bundle = Sync.exportBundle(this)
+                contentResolver.openOutputStream(uri)?.use { it.write(bundle.toString(2).toByteArray(Charsets.UTF_8)) }
+                bundle
+            } catch (_: Exception) {
+                null
+            }
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                if (ok != null) {
+                    toast(trf("Сохранено: %s глоссариев, %s слов, %s тайтлов",
+                        ok.getJSONObject("glossaries").length(),
+                        ok.getJSONArray("vocabulary").length(),
+                        ok.getJSONArray("titles").length()))
+                } else {
+                    toast(tr("Не удалось сохранить файл синхронизации"))
+                }
+            }
+        }
+    }
+
+    private fun importSyncFile(uri: Uri) {
+        thread(isDaemon = true, name = "atlate-sync-imp") {
+            val result = try {
+                val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: throw IllegalStateException("empty")
+                val (_, stats) = Sync.applyBundle(this, org.json.JSONObject(text))
+                Result.success(stats)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                result.onSuccess { stats ->
+                    refreshGlossary()
+                    notifyContextChanged()
+                    toast(formatSyncStats(stats))
+                }.onFailure {
+                    toast(tr("Не удалось загрузить файл синхронизации"))
+                }
+            }
+        }
+    }
+
+    private fun formatSyncStats(stats: Sync.SyncStats): String =
+        if (stats.totalAdded == 0) tr("Синхронизировано: новых записей не было, ваши данные переданы.")
+        else trf("Синхронизировано: +%s глоссариев, +%s терминов, +%s слов, +%s тайтлов",
+            stats.glossariesAdded, stats.glossaryEntriesAdded, stats.vocabAdded, stats.titlesAdded)
 
     // ================================================================ проверка на картинке
     private fun pickImage() {

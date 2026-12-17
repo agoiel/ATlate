@@ -50,10 +50,16 @@ class TranslateRequest:
     screen: bool = False                  # обычный текст с экрана, а не облака манхвы
     chat: bool = False                    # фраза игрока для чата игры («Голос в чат»), а не текст с экрана
     collect_terms: bool = False           # ИИ-переводчик заодно называет новые имена и термины (авто-глоссарий)
+    # Vision-режим (только для ИИ-переводчиков): картинка в JPEG и режим ("off" | "context" | "full")
+    image_jpeg: bytes | None = None
+    vision_mode: str = "off"
+    skip_sfx: bool = False                # для режима "full": пропускать звуки (SFX)
     # Итоги перевода, кроме самих переводов (заполняет переводчик). Хранятся в запросе, а не в
     # переводчике: Студия переводит одним переводчиком в нескольких потоках сразу.
     detected: str = ""                    # язык оригинала, если переводчик определял его сам (код ISO)
     terms: list[dict] = field(default_factory=list)   # новые имена и термины от ИИ-переводчика
+    vision_items: list[dict] = field(default_factory=list)  # найденные облака в режиме "full"
+    vision_fallback: bool = False         # модель не поддержала картинку — перевели текстом
 
 
 class Translator:

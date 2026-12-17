@@ -97,7 +97,24 @@ def _single() -> list[tuple[str, bool]]:
     return [("одна копия программы: локальный канал работает (QtNetwork)", bool(ok))]
 
 
+def _onnx_ocr() -> list[tuple[str, bool]]:
+    """Спец-OCR для манги (ONNX) и генератор QR (segno) доступны в собранном exe."""
+    from app.ocr import create_ocr, onnx_available
+    from app.ocr.onnx_backend import OnnxOcrBackend
+    ok_onnx = onnx_available() and isinstance(create_ocr("onnx", {}), OnnxOcrBackend)
+    try:
+        import segno
+        ok_qr = len(segno.make("atlate-sync://127.0.0.1:1?t=x").matrix) >= 21
+    except Exception:  # noqa: BLE001
+        ok_qr = False
+    return [
+        ("спец-OCR (ONNX): onnxruntime и OnnxOcrBackend на месте", ok_onnx),
+        ("синхронизация: генератор QR-кодов (segno) на месте", ok_qr),
+    ]
+
+
 rows += _single()
+rows += _onnx_ocr()
 if "--voice" in sys.argv:
     i = sys.argv.index("--voice")
     rows += _voice(sys.argv[i + 1], sys.argv[i + 2] if len(sys.argv) > i + 2 else "")
