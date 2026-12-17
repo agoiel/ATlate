@@ -781,4 +781,15 @@ EN: dict[str, str] = {
     'Нашли ошибку, есть идея или вопрос — напишите. Расскажите, что делали, когда случилась ошибка; если в папке программы есть файл error.log — приложите его к письму.': 'Found a bug, have an idea or a question — write. Tell what you were doing when the bug happened; if there is an error.log file in the app folder, attach it to the email.',
     'ATlate уже запущен — вот он.': 'ATlate is already running — here it is.',
     'не найдено — проверьте адрес сервера и название модели': 'not found — check the server address and the model name',
+    # Vision-режим для ИИ
+    'Визуальный контекст (Vision)': 'Visual context (Vision)',
+    'Выкл (только текст)': 'Off (text only)',
+    'Быстрее и дешевле — в ИИ уходит только распознанный текст': 'Faster and cheaper — only recognized text is sent to AI',
+    'Контекст по картинке': 'Image context',
+    'ИИ видит страницу с номерами облаков: пол, тон и правка ошибок OCR': 'AI sees the page with numbered bubbles: gender, tone and OCR fixes',
+    'Полный Vision (без OCR)': 'Full Vision (no OCR)',
+    'ИИ сам ищет текст и звуки (SFX); точные рамки лучше всего у Gemini и Qwen-VL': 'AI finds text and SFX itself; accurate boxes work best on Gemini and Qwen-VL',
+    'В режиме Live отправка картинок заметно увеличивает расход токенов API.': 'In Live mode, sending images significantly increases API token usage.',
+    'В режиме Live отправка картинок заметно увеличивает расход токенов API. Для точных рамок лучше всего подходят Gemini и Qwen-VL.': 'In Live mode, sending images significantly increases API token usage. Gemini and Qwen-VL work best for accurate boxes.',
+    'Модель не поддерживает картинки — переведено текстом': 'Model does not support images — translated as text',
 }

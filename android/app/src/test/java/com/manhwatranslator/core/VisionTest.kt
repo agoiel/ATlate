@@ -1,0 +1,117 @@
+package com.manhwatranslator.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.util.Base64
+
+class VisionTest {
+    @Test
+    fun normalizeModeAcceptsOnlyKnownModes() {
+        assertEquals(Vision.OFF, Vision.normalizeMode(null))
+        assertEquals(Vision.OFF, Vision.normalizeMode("unknown"))
+        assertEquals(Vision.CONTEXT, Vision.normalizeMode("context"))
+        assertEquals(Vision.FULL, Vision.normalizeMode(" FULL "))
+    }
+
+    @Test
+    fun sliceRangesHandlesNormalAndTallWebtoon() {
+        val normal = Vision.sliceRanges(800, 1200)
+        assertEquals(listOf(0 to 1200), normal)
+
+        val tall = Vision.sliceRanges(800, 4200, tileHeight = 1600, overlap = 160)
+        assertTrue(tall.size >= 3)
+        assertEquals(0, tall.first().first)
+        assertEquals(4200, tall.last().second)
+        assertTrue(tall[1].first < tall[0].second) // перекрытие между соседними тайлами
+    }
+
+    @Test
+    fun parseFullJsonAndBoxesConvertsNormalizedCoords() {
+        val raw = """
+            ```json
+            {
+              "source_language": "ja",
+              "items": [
+                {"box": [100, 200, 300, 600], "orig": "おい！", "tr": "Эй!", "sfx": false},
+                {"box": [500, 50, 650, 250], "orig": "ドン", "tr": "БАХ", "sfx": true},
+                {"box": [800, 700, 750, 600], "orig": "テスト", "tr": "Тест", "sfx": false}
+              ],
+              "terms": [{"source": "魔王", "target": "Владыка демонов", "note": "title"}]
+            }
+            ```
+        """.trimIndent()
+        val (items, detected, terms) = Vision.parseFullJson(raw)
+        assertEquals(3, items.size)
+        assertEquals("ja", detected)
+        assertEquals(1, terms.size)
+        assertEquals("Владыка демонов", terms[0].target)
+
+        val bubbles = Vision.parseBoxes(items, 1000, 2000, skipSfx = false, defaultLang = Languages.src("ja"))
+        assertEquals(3, bubbles.size)
+        assertEquals(200f, bubbles[0].box.x, 0.5f)
+        assertEquals(200f, bubbles[0].box.y, 0.5f)
+        assertEquals(400f, bubbles[0].box.w, 0.5f)
+        assertEquals(400f, bubbles[0].box.h, 0.5f)
+        assertTrue(bubbles[2].box.w > 0f && bubbles[2].box.h > 0f)
+
+        val noSfx = Vision.parseBoxes(items, 1000, 2000, skipSfx = true, defaultLang = Languages.src("ja"))
+        assertEquals(2, noSfx.size)
+    }
+
+    @Test
+    fun parseFullJsonThrowsOnNonJson() {
+        try {
+            Vision.parseFullJson("not a json response")
+            fail("Expected TranslateException")
+        } catch (_: TranslateException) {
+            // ok
+        }
+    }
+
+    @Test
+    fun dedupeBubblesKeepsRicherOverlap() {
+        val b1 = Bubble(Box(100f, 100f, 200f, 80f), emptyList(), "A").apply { translation = "Кратко" }
+        val b2 = Bubble(Box(105f, 102f, 198f, 80f), emptyList(), "A!").apply { translation = "Более полный перевод" }
+        val b3 = Bubble(Box(500f, 500f, 150f, 60f), emptyList(), "B").apply { translation = "Другое" }
+        val res = Vision.dedupeBubbles(listOf(b1, b2, b3))
+        assertEquals(2, res.size)
+        assertEquals("Более полный перевод", res[0].translation)
+    }
+
+    @Test
+    fun multimodalBodiesIncludeBase64ImageForAllProviders() {
+        val bytes = byteArrayOf(1, 2, 3, 4, 5)
+        val b64 = Base64.getEncoder().encodeToString(bytes)
+        val reqCtx = TranslateRequest(
+            texts = listOf("안녕"), src = Languages.src("ko"), tgt = Languages.tgt("ru"),
+            imageJpeg = bytes, visionMode = Vision.CONTEXT,
+        )
+        val reqFull = TranslateRequest(
+            texts = emptyList(), src = Languages.src("ko"), tgt = Languages.tgt("ru"),
+            imageJpeg = bytes, visionMode = Vision.FULL,
+        )
+
+        val gemBody = GeminiTranslator("k", "gemini-2.5-flash").buildBody(reqCtx)
+        val gemInline = gemBody.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+            .getJSONObject(0).getJSONObject("inline_data")
+        assertEquals("image/jpeg", gemInline.getString("mime_type"))
+        assertEquals(b64, gemInline.getString("data"))
+
+        val oaBody = OpenAICompatTranslator("https://api.openai.com/v1", "k", "gpt-4o-mini").buildBody(reqCtx)
+        val oaImg = oaBody.getJSONArray("messages").getJSONObject(1).getJSONArray("content")
+            .getJSONObject(0).getJSONObject("image_url").getString("url")
+        assertEquals("data:image/jpeg;base64,$b64", oaImg)
+
+        val clBody = ClaudeTranslator("k", "claude-haiku-5-5").buildBody(reqFull)
+        val clSrc = clBody.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
+            .getJSONObject(0).getJSONObject("source")
+        assertEquals("base64", clSrc.getString("type"))
+        assertEquals("image/jpeg", clSrc.getString("media_type"))
+        assertEquals(b64, clSrc.getString("data"))
+        assertTrue(clBody.getString("system").contains("0..1000"))
+        assertFalse(clBody.getString("system").contains("numbered red boxes"))
+    }
+}

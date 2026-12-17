@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
 
-from . import angle, autolang, i18n, languages, titles
+from . import angle, autolang, i18n, languages, titles, vision
 from .bubbles import group_lines
 from .config import GLOSSARY_DIR, Config
 from .glossary import Glossary
@@ -351,6 +351,79 @@ class Pipeline:
         return lines, passes, stats, threads
 
     # ------------------------------------------------------------ основная работа
+    def _vision_mode(self) -> str:
+        mode = vision.normalize_mode(self.cfg.get("vision_mode"))
+        if mode == vision.VISION_OFF:
+            return vision.VISION_OFF
+        return mode if self.translator.uses_llm else vision.VISION_OFF
+
+    def _process_full_vision(self, image: Image.Image, result: PageResult, watch: _Stopwatch,
+                             screen: bool, t0: float) -> PageResult:
+        cfg = self.cfg
+        src_code = cfg["source_lang"]
+        tor = self.translator
+        glossary = self._load_glossary()
+        if glossary is not None and not glossary.fits(cfg["target_lang"]):
+            glossary = None
+        RateLimit.interval = max(0.0, float(cfg.get("request_interval", 1.0)))
+        n_ctx = int(cfg["context_size"])
+        collect = bool(glossary and glossary.auto and tor.uses_llm
+                       and not (self._glossary_name or "").startswith("universal_"))
+        gloss_entries = (glossary.entries[:60]
+                         if glossary and not (self._glossary_name or "").startswith("universal_")
+                         else [])
+        skip_sfx = bool(cfg.get("skip_free_text", False)) and not screen
+        max_side = int(cfg.get("vision_max_side", vision.MAX_SIDE))
+        arr = np.asarray(image.convert("RGB"))
+        tiles = vision.slice_webtoon(image)
+
+        self.glossary_added, self.last_detected, self.fallback_note = 0, "", ""
+        all_bubbles = []
+        all_terms: list[dict] = []
+        try:
+            for y_off, tile in tiles:
+                jpeg = vision.prepare_full_image(tile, max_side=max_side)
+                req = TranslateRequest(
+                    texts=[], src=src_code, tgt=cfg["target_lang"],
+                    history=list(self.history)[-n_ctx:] if n_ctx > 0 else [],
+                    glossary=gloss_entries, screen=screen, collect_terms=collect,
+                    image_jpeg=jpeg, vision_mode=vision.VISION_FULL, skip_sfx=skip_sfx,
+                )
+                tor.translate(req)
+                if req.detected:
+                    self.last_detected = req.detected
+                if req.terms:
+                    all_terms.extend(req.terms)
+                tile_bubbles = vision.parse_vision_boxes(
+                    req.vision_items, tile.width, tile.height, y_offset=y_off,
+                    arr=arr, skip_sfx=skip_sfx, default_lang=src_code, screen=screen,
+                )
+                all_bubbles.extend(tile_bubbles)
+        except TranslateError as e:
+            result.error = str(e)
+
+        result.bubbles = vision.dedupe_bubbles(all_bubbles)
+        result.line_count = len(result.bubbles)
+        if collect and all_terms:
+            self._grow_glossary(glossary, all_terms, [b.text for b in result.bubbles], cfg["target_lang"])
+        for b in result.bubbles:
+            if b.translation:
+                self.history.append((b.text, b.translation))
+        self._persist_title()
+        result.glossary_added = self.glossary_added
+        result.source_detected = self.last_detected
+        result.fallback = self.fallback_note
+        result.timings["ocr"] = 0.0
+        result.timings["bubbles"] = 0.0
+        result.timings["translate"] = time.perf_counter() - t0
+        watch.mark("Vision")
+        result.debug = DebugInfo(
+            stages=list(watch.stages), total_ms=watch.total(),
+            lines=len(result.bubbles), bubbles=len(result.bubbles),
+            error=result.error, note=f"Vision full · {len(tiles)}x",
+        )
+        return result
+
     def process(self, image: Image.Image, translate: bool = True, live: bool = False) -> PageResult:
         cfg = self.cfg
         lang = cfg["source_lang"]
@@ -360,6 +433,9 @@ class Pipeline:
         t0 = time.perf_counter()
         watch = _Stopwatch()
         self._sync_title()
+
+        if translate and self._vision_mode() == vision.VISION_FULL:
+            return self._process_full_vision(image, result, watch, screen, t0)
 
         note = ""
         try:
@@ -439,7 +515,7 @@ class Pipeline:
                 for b in todo:
                     groups.setdefault(b.lang or lang, []).append(b)
                 for code, group in groups.items():
-                    self._translate(group, code)
+                    self._translate(group, code, image=image)
             except TranslateError as e:
                 result.error = str(e)
             self._persist_title()
@@ -517,7 +593,7 @@ class Pipeline:
         src = languages.detect(text, c['source_lang'])
         return f"{src}>{c['target_lang']}|{c['translator']}|{_norm(text)}"
 
-    def _translate(self, bubbles, src_code: str) -> None:
+    def _translate(self, bubbles, src_code: str, image: Image.Image | None = None) -> None:
         cfg = self.cfg
         texts = [b.text for b in bubbles]
         glossary = self._load_glossary()
@@ -532,6 +608,13 @@ class Pipeline:
             history=list(self.history)[-n_ctx:] if n_ctx > 0 else [],
             screen=cfg.get("content_mode") == "screen",
         )
+        if (image is not None and tor.uses_llm
+                and vision.normalize_mode(cfg.get("vision_mode")) == vision.VISION_CONTEXT):
+            boxes = [b.box for b in bubbles if hasattr(b, "box")]
+            if len(boxes) == len(bubbles):
+                max_side = int(cfg.get("vision_max_side", vision.MAX_SIDE))
+                req.image_jpeg = vision.prepare_context_image(image, boxes, max_side=max_side)
+                req.vision_mode = vision.VISION_CONTEXT
         if glossary:
             req.glossary = glossary.find(texts)
             if not tor.uses_llm and req.glossary:
@@ -546,6 +629,8 @@ class Pipeline:
         except TranslateError as e:
             out, tor = self._fallback(req, e)
             fallback = True
+        if req.vision_fallback and not self.fallback_note:
+            self.fallback_note = tr("Модель не поддерживает картинки — переведено текстом")
         if req.detected:
             self.last_detected = req.detected
         if req.collect_terms and req.terms:

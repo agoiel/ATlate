@@ -33,6 +33,7 @@ import com.manhwatranslator.core.tr
 import com.manhwatranslator.core.trf
 import com.manhwatranslator.core.Languages
 import com.manhwatranslator.core.Ocr
+import com.manhwatranslator.core.Vision
 import com.manhwatranslator.core.PageResult
 import com.manhwatranslator.core.Pipeline
 import com.manhwatranslator.core.Settings
@@ -460,6 +461,27 @@ class MainActivity : Activity() {
                 field(tr("Модель"), s.openaiModel, "gpt-4o-mini") { s.openaiModel = it }
             }
             "offline" -> buildOffline(::note)
+        }
+        if (key == "gemini" || key == "claude" || key == "openai") {
+            val vmode = Vision.normalizeMode(s.visionMode)
+            val vdd = Dropdown(this, tr("ВИЗУАЛЬНЫЙ КОНТЕКСТ (VISION)"), listOf(
+                Dropdown.Item(Vision.OFF, tr("Выкл (только текст)"),
+                    tr("Быстрее и дешевле — в ИИ уходит только распознанный текст"), ""),
+                Dropdown.Item(Vision.CONTEXT, tr("Контекст по картинке"),
+                    tr("ИИ видит страницу с номерами облаков: пол, тон и правка ошибок OCR"), ""),
+                Dropdown.Item(Vision.FULL, tr("Полный Vision (без OCR)"),
+                    tr("ИИ сам ищет текст и звуки (SFX); точные рамки лучше всего у Gemini и Qwen-VL"), ""),
+            )) { chosen ->
+                s.visionMode = chosen
+                selectTranslator(key)
+            }
+            vdd.select(vmode)
+            keysBox.addView(vdd, lp().margins(this, top = 14))
+            if (vmode == Vision.FULL) {
+                note(tr("В режиме Live отправка картинок заметно увеличивает расход токенов API. Для точных рамок лучше всего подходят Gemini и Qwen-VL."))
+            } else if (vmode == Vision.CONTEXT) {
+                note(tr("В режиме Live отправка картинок заметно увеличивает расход токенов API."))
+            }
         }
     }
 

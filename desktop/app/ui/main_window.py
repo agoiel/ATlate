@@ -678,6 +678,24 @@ class MainWindow(QWidget):
             field(tr("Адрес сервера"), "base_url", "https://api.openai.com/v1")
             field(tr("API-ключ"), "api_key", "sk-…", secret=True)
             field(tr("Модель"), "model", "gpt-4o-mini")
+        if name in ("gemini", "claude", "openai"):
+            vmode = self.cfg.get("vision_mode", "off")
+            vision_items = [
+                ("off", tr("Выкл (только текст)"),
+                 tr("Быстрее и дешевле — в ИИ уходит только распознанный текст"), ""),
+                ("context", tr("Контекст по картинке"),
+                 tr("ИИ видит страницу с номерами облаков: пол, тон и правка ошибок OCR"), ""),
+                ("full", tr("Полный Vision (без OCR)"),
+                 tr("ИИ сам ищет текст и звуки (SFX); точные рамки лучше всего у Gemini и Qwen-VL"), ""),
+            ]
+            vdd = Dropdown(tr("Визуальный контекст (Vision)"), vision_items, vmode)
+            vdd.changed.connect(self._set_vision_mode)
+            self.keys_lay.addWidget(vdd)
+            if vmode == "full":
+                note(tr("В режиме Live отправка картинок заметно увеличивает расход токенов API. "
+                        "Для точных рамок лучше всего подходят Gemini и Qwen-VL."))
+            elif vmode == "context":
+                note(tr("В режиме Live отправка картинок заметно увеличивает расход токенов API."))
         relayout(self.keys_box)
 
     # ---------------------------------------------------------------- тайтл и глоссарий
@@ -1569,6 +1587,10 @@ class MainWindow(QWidget):
         self._set("translator", name)
         self._render_keys()
         self._refresh_auto_glossary()       # пополнение работает только с ИИ-переводчиками
+
+    def _set_vision_mode(self, mode: str) -> None:
+        self._set("vision_mode", mode)
+        self._render_keys()
 
     def _set_source(self, lang: str) -> None:
         if lang == "auto":

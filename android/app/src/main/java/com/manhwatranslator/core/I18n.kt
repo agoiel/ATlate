@@ -443,6 +443,16 @@ object I18n {
         "%s — в словарике, перевод не получен" to "%s — in the word list, no translation received",
         "В словарик" to "Add to word list",
         "%s: запрос отменён" to "%s: request cancelled",
+        "ВИЗУАЛЬНЫЙ КОНТЕКСТ (VISION)" to "VISUAL CONTEXT (VISION)",
+        "Выкл (только текст)" to "Off (text only)",
+        "Быстрее и дешевле — в ИИ уходит только распознанный текст" to "Faster and cheaper — only recognized text is sent to AI",
+        "Контекст по картинке" to "Image context",
+        "ИИ видит страницу с номерами облаков: пол, тон и правка ошибок OCR" to "AI sees the page with numbered bubbles: gender, tone and OCR fixes",
+        "Полный Vision (без OCR)" to "Full Vision (no OCR)",
+        "ИИ сам ищет текст и звуки (SFX); точные рамки лучше всего у Gemini и Qwen-VL" to "AI finds text and SFX itself; accurate boxes work best on Gemini and Qwen-VL",
+        "В режиме Live отправка картинок заметно увеличивает расход токенов API." to "In Live mode, sending images significantly increases API token usage.",
+        "В режиме Live отправка картинок заметно увеличивает расход токенов API. Для точных рамок лучше всего подходят Gemini и Qwen-VL." to "In Live mode, sending images significantly increases API token usage. Gemini and Qwen-VL work best for accurate boxes.",
+        "Модель не поддерживает картинки — переведено текстом" to "Model does not support images — translated as text",
     )
 }
 

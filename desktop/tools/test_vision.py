@@ -1,0 +1,223 @@
+"""Проверка Vision-режима для ИИ (Set-of-Mark, Full Vision, тайлинг вебтунов, провайдеры, Студия).
+
+    python tools/test_vision.py out/
+
+Код возврата 1 при ошибках.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("ATLATE_NO_UPDATE_CHECK", "1")
+os.environ.setdefault("ATLATE_UI_LANG", "ru")
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
+out = Path(sys.argv[1] if len(sys.argv) > 1 else "out")
+out.mkdir(parents=True, exist_ok=True)
+
+from app import vision  # noqa: E402
+from app.config import Config  # noqa: E402
+from app.models import Box, Bubble, TextLine  # noqa: E402
+from app.pipeline import Pipeline  # noqa: E402
+from app.studio import engine as studio_engine  # noqa: E402
+from app.studio.project import Project  # noqa: E402
+from app.translators.base import TranslateError, TranslateRequest  # noqa: E402
+from app.translators.llm import (ClaudeTranslator, GeminiTranslator, OpenAICompatTranslator,  # noqa: E402
+                                 build_messages, parse_full_vision)
+
+rows: list[tuple[bool, str]] = []
+
+
+def check(name: str, ok: bool, details: str = "") -> None:
+    rows.append((bool(ok), name))
+    print(f"{'OK  ' if ok else 'FAIL'} {name:66} {details}", flush=True)
+
+
+class _Resp:
+    def __init__(self, payload: dict):
+        self._payload = payload
+
+    def json(self) -> dict:
+        return self._payload
+
+
+def test_image_prep_and_tiling() -> None:
+    img = Image.new("RGB", (2400, 1200), (245, 245, 245))
+    raw_full = vision.prepare_full_image(img, max_side=1280)
+    im_full = Image.open(io.BytesIO(raw_full))
+    check("prepare_full_image: JPEG и масштабирование до max_side",
+          im_full.format == "JPEG" and max(im_full.size) == 1280 and im_full.size == (1280, 640),
+          str(im_full.size))
+
+    boxes = [Box(100, 100, 300, 150), Box(1200, 500, 400, 200)]
+    raw_ctx = vision.prepare_context_image(img, boxes, max_side=1280)
+    im_ctx = Image.open(io.BytesIO(raw_ctx))
+    check("prepare_context_image: Set-of-Mark меняет картинку и сохраняет размер",
+          im_ctx.format == "JPEG" and im_ctx.size == (1280, 640) and raw_ctx != raw_full)
+
+    normal_tiles = vision.slice_webtoon(Image.new("RGB", (800, 1200), "white"))
+    check("slice_webtoon: обычная страница — 1 тайл", len(normal_tiles) == 1 and normal_tiles[0][0] == 0)
+
+    tall = Image.new("RGB", (800, 4200), "white")
+    tiles = vision.slice_webtoon(tall, tile_height=1600, overlap=160)
+    covered_bottom = tiles[-1][0] + tiles[-1][1].height
+    check("slice_webtoon: длинная вебтун-лента режется с перекрытием до конца",
+          len(tiles) >= 3 and tiles[0][0] == 0 and covered_bottom == 4200,
+          f"tiles={[(y, t.height) for y, t in tiles]}")
+
+
+def test_parse_and_dedupe() -> None:
+    raw = """```json
+    {
+      "source_language": "ja",
+      "items": [
+        {"box": [100, 200, 300, 600], "orig": "おい！", "tr": "Эй!", "sfx": false},
+        {"box": [500, 50, 650, 250], "orig": "ドン", "tr": "БАХ", "sfx": true},
+        {"box": [800, 700, 750, 600], "orig": "テスト", "tr": "Тест", "sfx": false}
+      ],
+      "terms": [{"source": "魔王", "target": "Владыка демонов", "note": "title"}]
+    }
+    ```"""
+    items, detected, terms = parse_full_vision(raw)
+    check("parse_full_vision: items, source_language и terms",
+          len(items) == 3 and detected == "ja" and len(terms) == 1 and terms[0]["target"] == "Владыка демонов")
+
+    bubbles = vision.parse_vision_boxes(items, 1000, 2000, skip_sfx=False, default_lang="ja")
+    check("parse_vision_boxes: 0..1000 → пиксели и авто-поправка перепутанных границ",
+          len(bubbles) == 3
+          and abs(bubbles[0].box.x - 200) < 1 and abs(bubbles[0].box.y - 200) < 1
+          and abs(bubbles[0].box.w - 400) < 1 and abs(bubbles[0].box.h - 400) < 1
+          and bubbles[2].box.w > 0 and bubbles[2].box.h > 0)
+
+    no_sfx = vision.parse_vision_boxes(items, 1000, 2000, skip_sfx=True, default_lang="ja")
+    check("parse_vision_boxes: skip_sfx отфильтровывает звуки", len(no_sfx) == 2)
+
+    b1 = Bubble(Box(100, 100, 200, 80), [TextLine(Box(100, 100, 200, 80), "A")], text="A", translation="Коротко")
+    b2 = Bubble(Box(105, 102, 198, 80), [TextLine(Box(105, 102, 198, 80), "A!")], text="A!", translation="Более полный перевод")
+    b3 = Bubble(Box(500, 500, 150, 60), [TextLine(Box(500, 500, 150, 60), "B")], text="B", translation="Другое")
+    deduped = vision.dedupe_bubbles([b1, b2, b3])
+    check("dedupe_bubbles: убирает дубль со стыка и оставляет более полный перевод",
+          len(deduped) == 2 and deduped[0].translation == "Более полный перевод")
+
+
+def test_multimodal_providers_and_fallback() -> None:
+    jpeg = vision.prepare_full_image(Image.new("RGB", (120, 120), "white"))
+    b64 = base64.b64encode(jpeg).decode("ascii")
+
+    # Gemini (context)
+    gem = GeminiTranslator({"api_key": "k", "model": "gemini-2.5-flash"})
+    seen_gem: dict = {}
+
+    def fake_gem_post(url, **kw):
+        seen_gem["body"] = kw["json"]
+        return _Resp({"candidates": [{"content": {"parts": [{"text": json.dumps({"translations": ["Привет"]})}]},
+                                      "finishReason": "STOP"}]})
+
+    gem._post = fake_gem_post
+    req_ctx = TranslateRequest(texts=["안녕"], src="ko", tgt="ru", image_jpeg=jpeg, vision_mode="context")
+    res_gem = gem.translate(req_ctx)
+    gparts = seen_gem["body"]["contents"][0]["parts"]
+    check("GeminiTranslator: отправляет inline_data JPEG в режиме context",
+          res_gem == ["Привет"] and gparts[0]["inline_data"]["mime_type"] == "image/jpeg"
+          and gparts[0]["inline_data"]["data"] == b64)
+
+    # Claude (full)
+    cl = ClaudeTranslator({"api_key": "k", "model": "claude-haiku-5-5"})
+    seen_cl: dict = {}
+
+    def fake_cl_post(url, **kw):
+        seen_cl["body"] = kw["json"]
+        payload = json.dumps({"items": [{"box": [10, 20, 110, 220], "orig": "안녕", "tr": "Привет", "sfx": False}]})
+        return _Resp({"content": [{"type": "text", "text": payload}], "stop_reason": "end_turn"})
+
+    cl._post = fake_cl_post
+    req_full = TranslateRequest(texts=[], src="ko", tgt="ru", image_jpeg=jpeg, vision_mode="full")
+    res_cl = cl.translate(req_full)
+    cparts = seen_cl["body"]["messages"][0]["content"]
+    check("ClaudeTranslator: отправляет image base64 и разбирает Full Vision",
+          res_cl == ["Привет"] and len(req_full.vision_items) == 1
+          and cparts[0]["type"] == "image" and cparts[0]["source"]["data"] == b64)
+
+    # OpenAI-compat: HTTP 400 -> автооткат на текстовый режим
+    oa = OpenAICompatTranslator({"base_url": "http://localhost:11434/v1", "model": "text-only"})
+    calls: list = []
+
+    def fake_oa_post(url, **kw):
+        calls.append(kw["json"]["messages"][1]["content"])
+        if len(calls) == 1:
+            raise TranslateError("image not supported", code=400)
+        return _Resp({"choices": [{"message": {"content": json.dumps({"translations": ["Привет"]})},
+                                   "finish_reason": "stop"}]})
+
+    oa._post = fake_oa_post
+    req_oa = TranslateRequest(texts=["안녕"], src="ko", tgt="ru", image_jpeg=jpeg, vision_mode="context")
+    res_oa = oa.translate(req_oa)
+    check("OpenAICompatTranslator: автооткат на текст при HTTP 400 (не-Vision модель)",
+          res_oa == ["Привет"] and req_oa.vision_fallback and len(calls) == 2
+          and isinstance(calls[0], list) and isinstance(calls[1], str))
+
+    sys_full, usr_full = build_messages(req_full)
+    check("build_messages: Full Vision промпт требует [ymin, xmin, ymax, xmax] 0..1000",
+          "0..1000" in sys_full and "attached image" in usr_full)
+
+
+def test_pipeline_and_studio_full_vision() -> None:
+    tmp = Path(tempfile.mkdtemp())
+    cfg = Config(tmp / "config.json")
+    cfg.update(source_lang="ja", target_lang="ru", translator="gemini", vision_mode="full")
+    cfg["translators"]["gemini"]["api_key"] = "test-key"
+
+    class FakeVisionLLM:
+        uses_llm = True
+        title = "FakeVision"
+
+        def translate(self, req: TranslateRequest) -> list[str]:
+            assert req.vision_mode == "full" and req.image_jpeg is not None
+            req.vision_items = [{"box": [100, 100, 300, 500], "orig": "行くぞ", "tr": "Погнали!", "sfx": False}]
+            return ["Погнали!"]
+
+    pipe = Pipeline(cfg)
+    pipe._translator = FakeVisionLLM()
+    pipe._translator_key = "fake"
+
+    page_img = Image.new("RGB", (800, 1000), (255, 255, 255))
+    res = pipe.process(page_img, translate=True)
+    check("Pipeline.process: Full Vision пропускает OCR и создаёт облака",
+          not res.error and len(res.bubbles) == 1 and res.bubbles[0].translation == "Погнали!"
+          and res.timings.get("ocr") == 0.0 and len(pipe.history) == 1)
+
+    chap = tmp / "chapter"
+    chap.mkdir()
+    page_img.save(chap / "01.png")
+    proj = Project.open(chap)
+    studio_engine.prepare_page(pipe, proj, proj.pages[0])
+    check("Studio prepare_page: Full Vision создаёт и переводит блоки страницы",
+          proj.pages[0].status == "done" and len(proj.pages[0].blocks) == 1
+          and proj.pages[0].blocks[0].translation == "Погнали!")
+    pipe.close()
+
+
+def main() -> int:
+    test_image_prep_and_tiling()
+    test_parse_and_dedupe()
+    test_multimodal_providers_and_fallback()
+    test_pipeline_and_studio_full_vision()
+    failed = [r for r in rows if not r[0]]
+    print(f"failed: {len(failed)}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

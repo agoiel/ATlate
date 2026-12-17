@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Base64
 
 class TranslateException(message: String, val code: Int = 0) : Exception(message)
 
@@ -20,11 +21,20 @@ class TranslateRequest(
     val screen: Boolean = false,
     /** ИИ-переводчик заодно называет новые имена и термины (авто-глоссарий) */
     val collectTerms: Boolean = false,
+    /** Vision-режим (только для ИИ): JPEG-картинка и режим (off | context | full) */
+    val imageJpeg: ByteArray? = null,
+    val visionMode: String = Vision.OFF,
+    /** для режима full: пропускать звуки (SFX) */
+    val skipSfx: Boolean = false,
 ) {
     /** Язык оригинала, если его определял сам переводчик (код ISO). Заполняет переводчик. */
     var detected: String = ""
     /** Новые имена и термины от ИИ-переводчика (для авто-глоссария). Заполняет переводчик. */
     var terms: List<GlossaryEntry> = emptyList()
+    /** Найденные облака в режиме Full Vision. Заполняет переводчик. */
+    var visionItems: List<Vision.VisionItem> = emptyList()
+    /** Модель не поддержала картинку — откатились на текстовый режим. */
+    var visionFallback: Boolean = false
 }
 
 /** Код языка для сервиса; пустой — сервис этот язык не поддерживает. */
@@ -284,7 +294,49 @@ class MicrosoftTranslator(private val key: String, private val region: String) :
 // ==================================================================== ИИ-переводчики
 
 object LlmPrompt {
-    fun system(req: TranslateRequest): String = if (req.screen) screenSystem(req) else manhwaSystem(req)
+    private fun isFullVision(req: TranslateRequest) = req.imageJpeg != null && req.visionMode == Vision.FULL
+
+    fun system(req: TranslateRequest): String = when {
+        isFullVision(req) -> if (req.screen) fullVisionScreenSystem(req) else fullVisionManhwaSystem(req)
+        req.screen -> screenSystem(req)
+        else -> manhwaSystem(req)
+    }
+
+    private fun fullVisionManhwaSystem(req: TranslateRequest): String {
+        val sfxNote = if (req.skipSfx) "" else ", and sound effects (SFX)"
+        val sfxExtra = if (req.skipSfx) "- Skip background sound effects (SFX); translate only dialogue, narration and captions.\n" else ""
+        return """
+You are an experienced translator of webtoons, manhwa, manga and manhua with strong visual reading skills.
+Look at the attached page image, find all readable text blocks (speech bubbles, narration boxes, captions$sfxNote) in natural reading order, read the ${req.src.llm} text directly from the image, and translate each into natural, lively spoken ${req.tgt.llm}.
+
+Rules:
+- Use the artwork and previous context to resolve who speaks, gender, formal/informal address, and character tone.
+- Always use the glossary translations for names and terms; inflect them according to ${req.tgt.llm} grammar.
+- For every text block return its tight bounding box as integer coordinates [ymin, xmin, ymax, xmax] normalized to 0..1000 (0 = top/left edge, 1000 = bottom/right edge).
+- Mark background sound effects (SFX) with "sfx": true; normal dialogue/captions with "sfx": false.
+- Do not add notes, explanations or quotes. If there is no readable text on the image, return an empty "items" list.
+$sfxExtra${extra(req)}- Answer ONLY with JSON: ${fullAnswer(req)}.
+""".trim()
+    }
+
+    private fun fullVisionScreenSystem(req: TranslateRequest): String = """
+You read and translate text directly from a phone screen image (apps, articles, chats, games, menus) from ${req.src.llm} into ${req.tgt.llm}.
+
+Rules:
+- Find all readable text blocks in natural reading order, read them accurately from the image, and translate each into natural ${req.tgt.llm}.
+- Keep short UI labels short. Keep numbers, names, usernames, links and code as they are.
+- Always use the glossary translations for names and terms.
+- For every text block return its tight bounding box as integer coordinates [ymin, xmin, ymax, xmax] normalized to 0..1000 (0 = top/left edge, 1000 = bottom/right edge).
+- Set "sfx": false for all blocks. If there is no readable text, return an empty "items" list.
+${extra(req)}- Answer ONLY with JSON: ${fullAnswer(req)}.
+""".trim()
+
+    private fun fullAnswer(req: TranslateRequest): String {
+        val parts = mutableListOf("\"items\": [{\"box\": [ymin, xmin, ymax, xmax], \"orig\": \"...\", \"tr\": \"...\", \"sfx\": false}]")
+        if (detect(req)) parts.add("\"source_language\": \"xx\"")
+        if (req.collectTerms) parts.add("\"terms\": [{\"source\": \"...\", \"target\": \"...\", \"note\": \"...\"}]")
+        return "{" + parts.joinToString(", ") + "}"
+    }
 
     private fun screenSystem(req: TranslateRequest): String = """
 You translate text captured from a phone screen (apps, articles, chats, games, menus) from ${req.src.llm} into ${req.tgt.llm}.
@@ -319,6 +371,10 @@ ${extra(req)}- Answer ONLY with JSON: ${answer(req)} — exactly ${req.texts.siz
      * отдельного запроса нет, поэтому пополнение глоссария почти ничего не стоит.
      */
     private fun extra(req: TranslateRequest): String = buildString {
+        if (req.imageJpeg != null && req.visionMode == Vision.CONTEXT) {
+            append("- Visual context: an image of the page with numbered red boxes [1]..[${req.texts.size}] is attached (box [1] corresponds to bubble 0, [2] to bubble 1, etc.). Look at the artwork to determine who is speaking, character gender, age, relationships, formal/informal tone, and emotions.\n")
+            append("- OCR correction from image: if the OCR text for a bubble is garbled, cut off, or wrong, read the actual text directly from its numbered box in the image and translate that instead.\n")
+        }
         if (detect(req)) append("- The original language is not specified: detect it yourself and put its ISO 639-1 code into \"source_language\".\n")
         if (req.collectTerms) append("- Glossary building: in \"terms\" list proper names (characters, places, organizations, skills, items, titles, ranks) and recurring special terms that appear in these lines but are NOT in the glossary above. For each give \"source\" — exactly as written in the original lines, in base form without grammatical particles or case endings; \"target\" — the ${req.tgt.llm} translation you used; \"note\" — for people: gender and who they are, up to 5 words; otherwise what it is (place, skill, item…). Never include common words, interjections, sound effects, ordinary phrases or whole sentences. If there are none, return an empty list.\n")
     }
@@ -341,8 +397,12 @@ ${extra(req)}- Answer ONLY with JSON: ${answer(req)} — exactly ${req.texts.siz
             req.history.forEach { (o, t) -> appendLine("- $o → $t") }
             appendLine()
         }
-        appendLine("Bubbles to translate (${req.texts.size}):")
-        append(JSONArray(req.texts).toString(1))
+        if (isFullVision(req)) {
+            append("Find and translate all text blocks in the attached image.")
+        } else {
+            appendLine("Bubbles to translate (${req.texts.size}):")
+            append(JSONArray(req.texts).toString(1))
+        }
     }
 
     /** Ответ оборвался или в нём не все переводы — страницу стоит перевести по частям. */
@@ -350,7 +410,7 @@ ${extra(req)}- Answer ONLY with JSON: ${answer(req)} — exactly ${req.texts.siz
 
     private fun part(req: TranslateRequest, a: Int, b: Int) = TranslateRequest(
         req.texts.subList(a, b), req.src, req.tgt, req.history, req.glossary, req.anchored?.subList(a, b),
-        req.screen, req.collectTerms)
+        req.screen, req.collectTerms, imageJpeg = null, visionMode = Vision.OFF)
 
     /**
      * Перевод страницы ИИ-переводчиком; длинная страница, ответ на которую оборвался, — по частям.
@@ -359,6 +419,16 @@ ${extra(req)}- Answer ONLY with JSON: ${answer(req)} — exactly ${req.texts.siz
      */
     fun inParts(req: TranslateRequest, title: String, ask: (TranslateRequest) -> Pair<String, Boolean>): List<String> {
         req.terms = emptyList()
+        req.visionItems = emptyList()
+        req.visionFallback = false
+        if (isFullVision(req)) {
+            val (raw, _) = ask(req)
+            val (items, detected, terms) = Vision.parseFullJson(raw)
+            req.visionItems = items
+            if (detected.isNotBlank()) req.detected = detected
+            req.terms = terms
+            return items.map { it.tr }
+        }
         return split(req, req, title, 0, ask)
     }
 
@@ -433,12 +503,23 @@ class GeminiTranslator(private val key: String, private val model: String) : Tra
         return LlmPrompt.inParts(req, title) { part -> ask(part) }
     }
 
-    private fun ask(req: TranslateRequest): Pair<String, Boolean> {
-        val body = JSONObject()
+    internal fun buildBody(req: TranslateRequest): JSONObject {
+        val userParts = JSONArray()
+        req.imageJpeg?.let { bytes ->
+            val b64 = Base64.getEncoder().encodeToString(bytes)
+            userParts.put(JSONObject().put("inline_data", JSONObject()
+                .put("mime_type", "image/jpeg")
+                .put("data", b64)))
+        }
+        userParts.put(JSONObject().put("text", LlmPrompt.user(req)))
+        return JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", LlmPrompt.system(req)))))
-            .put("contents", JSONArray().put(JSONObject().put("role", "user")
-                .put("parts", JSONArray().put(JSONObject().put("text", LlmPrompt.user(req))))))
+            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", userParts)))
             .put("generationConfig", JSONObject().put("temperature", 0.3).put("responseMimeType", "application/json"))
+    }
+
+    private fun ask(req: TranslateRequest): Pair<String, Boolean> {
+        val body = buildBody(req)
         val m = model.ifBlank { Settings.GEMINI_MODEL }.trim()
         val raw = try {
             Http.call("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent", "POST",
@@ -470,15 +551,36 @@ class OpenAICompatTranslator(private val baseUrl: String, private val key: Strin
         return LlmPrompt.inParts(req, title) { part -> ask(part) }
     }
 
-    private fun ask(req: TranslateRequest): Pair<String, Boolean> {
-        val headers = if (key.isNotBlank()) mapOf("Authorization" to "Bearer ${key.trim()}") else emptyMap()
-        val body = JSONObject()
+    internal fun buildBody(req: TranslateRequest): JSONObject {
+        val userContent: Any = req.imageJpeg?.let { bytes ->
+            val b64 = Base64.getEncoder().encodeToString(bytes)
+            JSONArray()
+                .put(JSONObject().put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64").put("detail", "auto")))
+                .put(JSONObject().put("type", "text").put("text", LlmPrompt.user(req)))
+        } ?: LlmPrompt.user(req)
+        return JSONObject()
             .put("model", model.trim())
             .put("temperature", 0.3)
             .put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", LlmPrompt.system(req)))
-                .put(JSONObject().put("role", "user").put("content", LlmPrompt.user(req))))
-        val raw = Http.call("${baseUrl.trim().trimEnd('/')}/chat/completions", "POST", headers, body.toString(), title)
+                .put(JSONObject().put("role", "user").put("content", userContent)))
+    }
+
+    private fun ask(req: TranslateRequest): Pair<String, Boolean> {
+        val headers = if (key.isNotBlank()) mapOf("Authorization" to "Bearer ${key.trim()}") else emptyMap()
+        val body = buildBody(req)
+        val raw = try {
+            Http.call("${baseUrl.trim().trimEnd('/')}/chat/completions", "POST", headers, body.toString(), title)
+        } catch (e: TranslateException) {
+            if (req.imageJpeg != null && req.visionMode == Vision.CONTEXT && (e.code == 400 || e.code == 422)) {
+                req.visionFallback = true
+                val textReq = TranslateRequest(req.texts, req.src, req.tgt, req.history, req.glossary,
+                    req.anchored, req.screen, req.collectTerms, imageJpeg = null, visionMode = Vision.OFF)
+                return ask(textReq)
+            }
+            throw e
+        }
         return try {
             val choice = JSONObject(raw).getJSONArray("choices").getJSONObject(0)
             choice.getJSONObject("message").getString("content") to (choice.optString("finish_reason") == "length")
@@ -681,13 +783,24 @@ class ClaudeTranslator(private val key: String, private val model: String) : Tra
         return LlmPrompt.inParts(req, title) { part -> ask(part) }
     }
 
-    private fun ask(req: TranslateRequest): Pair<String, Boolean> {
-        val body = JSONObject()
+    internal fun buildBody(req: TranslateRequest): JSONObject {
+        val userContent: Any = req.imageJpeg?.let { bytes ->
+            val b64 = Base64.getEncoder().encodeToString(bytes)
+            JSONArray()
+                .put(JSONObject().put("type", "image").put("source", JSONObject()
+                    .put("type", "base64").put("media_type", "image/jpeg").put("data", b64)))
+                .put(JSONObject().put("type", "text").put("text", LlmPrompt.user(req)))
+        } ?: LlmPrompt.user(req)
+        return JSONObject()
             .put("model", model.ifBlank { "claude-haiku-5-5" }.trim())
             .put("max_tokens", 4096)
             .put("temperature", 0.3)
             .put("system", LlmPrompt.system(req))
-            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", LlmPrompt.user(req))))
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", userContent)))
+    }
+
+    private fun ask(req: TranslateRequest): Pair<String, Boolean> {
+        val body = buildBody(req)
         val raw = Http.call("https://api.anthropic.com/v1/messages", "POST",
             mapOf("x-api-key" to key.trim(), "anthropic-version" to "2023-06-01"), body.toString(), title)
         return try {

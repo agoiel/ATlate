@@ -108,6 +108,8 @@ DEFAULTS: dict = {
     "window_size": None,              # размер главного окна (запоминается)
     "dev_mode": False,                # режим разработчика: время этапов, проходы, журнал
     "parallel_ocr": True,             # проходы распознавания идут одновременно
+    "vision_mode": "off",             # off | context (Set-of-Mark) | full (ИИ вместо OCR)
+    "vision_max_side": 1280,          # макс. размер стороны JPEG для Vision (экономия токенов)
     "studio_load": "normal",          # нагрузка на ПК при переводе главы в Студии: low | normal | high
     "debug_boxes": True,              # в режиме разработчика — рамки распознанных строк
     "translators": {

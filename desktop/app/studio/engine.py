@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .. import angle, languages, sysload
+from .. import angle, languages, sysload, vision
 from ..bubbles import group_lines
 from ..models import Box, TextLine
 from ..ocr import enhance
@@ -98,15 +98,17 @@ def find_angle(arr: np.ndarray, blk: Block, lines: list[TextLine], joiner: str, 
 
 
 class _Item:
-    """Обёртка для переводчика конвейера: ему нужны поля text и translation."""
+    """Обёртка для переводчика конвейера: ему нужны поля text, box и translation."""
 
     def __init__(self, block: Block):
         self.block = block
+        self.box = block.box
         self.text = block.source
         self.translation = ""
 
 
-def translate(pipeline: Pipeline, blocks: list[Block], force: bool = False) -> str:
+def translate(pipeline: Pipeline, blocks: list[Block], force: bool = False,
+              image: Image.Image | None = None) -> str:
     """Перевести блоки (с глоссарием и контекстом тайтла). Возвращает текст ошибки или пусто."""
     from ..translators.base import TranslateError
 
@@ -129,7 +131,7 @@ def translate(pipeline: Pipeline, blocks: list[Block], force: bool = False) -> s
     error = ""
     try:
         for code, group in groups.items():
-            pipeline._translate(group, code)
+            pipeline._translate(group, code, image=image)
     except TranslateError as e:
         error = str(e)
     for it in todo:
@@ -175,18 +177,39 @@ def prepare_page(pipeline: Pipeline, project: Project, page: Page, retranslate: 
     checkpoint — пауза и остановка: прерванная страница остаётся такой, какой была.
     """
     check = checkpoint or _nothing
+    vmode = pipeline._vision_mode()
+    pil_img: Image.Image | None = None
     if page.status == "new" or not page.blocks:
         check()
         arr = load_image(project.image_path(page))
+        if vmode == vision.VISION_FULL:
+            res = pipeline.process(Image.fromarray(arr), translate=True)
+            del arr
+            check()
+            blocks = []
+            for b in res.bubbles:
+                blk = Block.new(b.box, lines=[ln.box for ln in b.lines], source=b.text,
+                                kind=b.kind, bg=tuple(b.bg_color), lang=b.lang)
+                blk.translation = b.translation
+                blk.enabled = bool(b.translation or b.text.strip())
+                blocks.append(blk)
+            page.blocks = blocks
+            page.error = res.error
+            page.status = "error" if page.error else "done"
+            return
         blocks = detect(pipeline, arr, checkpoint)
+        if vmode == vision.VISION_CONTEXT:
+            pil_img = Image.fromarray(arr)
         del arr
         check()
         page.blocks = blocks
+    elif vmode == vision.VISION_CONTEXT:
+        pil_img = Image.fromarray(load_image(project.image_path(page)))
     check()
     if reset:
         for b in page.blocks:
             b.translation = ""
-    page.error = translate(pipeline, page.blocks, force=retranslate)
+    page.error = translate(pipeline, page.blocks, force=retranslate, image=pil_img)
     page.status = "error" if page.error else "done"
 
 
