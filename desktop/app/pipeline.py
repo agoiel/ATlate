@@ -89,6 +89,8 @@ class Pipeline:
         if self._pool is not None:
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._pool = None
+        if self._ocr is not None and hasattr(self._ocr, "unload"):
+            self._ocr.unload()
         for tr_obj in (self._translator, *self._fallbacks.values()):
             if tr_obj is not None and hasattr(tr_obj, "close"):
                 tr_obj.close()

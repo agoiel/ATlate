@@ -27,7 +27,7 @@ from ..glossary import Glossary, list_glossaries, universal_for
 from ..hotkeys import Hotkeys, pretty
 from ..i18n import tr
 from ..models import PageResult
-from ..ocr import easyocr_available
+from ..ocr import easyocr_available, onnx_available
 from ..pipeline import Pipeline
 from . import theme
 from .glossary_editor import GlossaryEditor, new_glossary_file
@@ -177,6 +177,9 @@ class MainWindow(QWidget):
         self._update = updates.offer(cfg, tuple(found)) if cfg.get("update_check", True) and found else None
         if cfg.get("ocr_engine") == "easyocr" and not easyocr_available():
             cfg["ocr_engine"] = "windows"       # EasyOCR выбран раньше, но его нет — переводить было бы нечем
+            cfg.save()
+        if cfg.get("ocr_engine") == "onnx" and not onnx_available():
+            cfg["ocr_engine"] = "windows"
             cfg.save()
         self.pipeline = Pipeline(cfg)
         self.region: Region | None = Region.from_dict(cfg.get("last_region"))
@@ -996,9 +999,11 @@ class MainWindow(QWidget):
         self.disp_combo = self._combo([("overlay", tr("Поверх облаков")), ("list", tr("Окно со списком")),
                                        ("both", tr("И то, и другое"))], c["display_mode"],
                                       lambda v: self._set("display_mode", v))
-        # EasyOCR — только если он установлен: в собранную программу он не входит,
-        # и раньше выбор этого пункта давал ошибку при каждом переводе
-        engines = [("windows", "Windows OCR")] + ([("easyocr", "EasyOCR")] if easyocr_available() else [])
+        engines = [("windows", "Windows OCR")]
+        if onnx_available():
+            engines.append(("onnx", tr("Спец-OCR для манги (ONNX)")))
+        if easyocr_available():
+            engines.append(("easyocr", "EasyOCR"))
         engine = self._combo(engines, c["ocr_engine"], self._set_engine)
         themes = self._combo([("system", tr("Как в Windows")), ("light", tr("Светлая")), ("dark", tr("Тёмная"))],
                              c.get("theme", "system"), self._set_theme)
@@ -1010,6 +1015,14 @@ class MainWindow(QWidget):
         grid.addWidget(self._labeled(tr("Тема"), themes), 1, 0)
         grid.addWidget(self._labeled(tr("Язык интерфейса"), ui_lang), 1, 1)
         card.add(grid)
+
+        if onnx_available():
+            from .ocr_panel import OcrModelsPanel
+            self.ocr_panel: OcrModelsPanel | None = OcrModelsPanel(self, on_changed=self.pipeline.reload)
+            self.ocr_panel.setVisible(c.get("ocr_engine") == "onnx")
+            card.add(self.ocr_panel)
+        else:
+            self.ocr_panel = None
 
         for title, sub, key, val, step, lo, hi, fmt in (
             (tr("Склейка строк"), tr("Больше — охотнее собирает строки в одно облако"), "bubble_gap",
@@ -1636,6 +1649,9 @@ class MainWindow(QWidget):
 
     def _set_engine(self, engine: str) -> None:
         self._set("ocr_engine", engine)
+        if getattr(self, "ocr_panel", None) is not None:
+            self.ocr_panel.setVisible(engine == "onnx")
+            self.ocr_panel.refresh()
         QTimer.singleShot(200, self, self.check_ocr_language)
 
     def _set_theme(self, mode: str) -> None:
@@ -2312,6 +2328,8 @@ class MainWindow(QWidget):
         self.words.shutdown()
         if self._voice_dl is not None:
             self._voice_dl.cancel()
+        if getattr(self, "ocr_panel", None) is not None:
+            self.ocr_panel.shutdown()
         self.voice.shutdown()
         if self.mini is not None:
             self.mini.shutdown()

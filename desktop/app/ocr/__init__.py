@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from . import enhance
+from . import enhance, models
 from .base import OcrBackend, OcrError, OcrLanguageMissing
+from .models import onnx_available
 
 
 def easyocr_available() -> bool:
@@ -16,6 +17,9 @@ def easyocr_available() -> bool:
 
 
 def create_ocr(name: str, cfg) -> OcrBackend:
+    if name == "onnx" and onnx_available():
+        from .onnx_backend import OnnxOcrBackend
+        return OnnxOcrBackend(cfg)
     if name == "easyocr":
         from .easyocr_backend import EasyOcrBackend
         return EasyOcrBackend(cfg)
@@ -23,4 +27,5 @@ def create_ocr(name: str, cfg) -> OcrBackend:
     return WindowsOcrBackend(cfg)
 
 
-__all__ = ["easyocr_available", "enhance", "OcrBackend", "OcrError", "OcrLanguageMissing", "create_ocr"]
+__all__ = ["easyocr_available", "onnx_available", "enhance", "models",
+           "OcrBackend", "OcrError", "OcrLanguageMissing", "create_ocr"]
