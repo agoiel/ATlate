@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Разрешает локальные HTTP-подключения в домашней Wi-Fi сети:
+         синхронизация ПК ↔ Android и локальные LLM-серверы (Ollama / LM Studio). -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

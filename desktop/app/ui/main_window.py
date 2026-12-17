@@ -739,6 +739,10 @@ class MainWindow(QWidget):
         card.add(self.auto_gloss)
         self.auto_gloss_hint = caption("")
         card.add(self.auto_gloss_hint)
+        sync_btn = pill(tr("Синхронизация с Android"), "tonal", "refresh",
+                        tr("Объединить глоссарии, словарик и тайтлы по Wi-Fi или через файл"))
+        sync_btn.clicked.connect(self.show_sync)
+        card.add(sync_btn)
         self._fill_titles()
         return card
 
@@ -2179,6 +2183,16 @@ class MainWindow(QWidget):
     def show_vocab(self) -> None:
         from .vocab_window import VocabDialog
         VocabDialog(self, target_lang=self.cfg.get("target_lang", "ru")).exec()
+
+    def show_sync(self) -> None:
+        from .sync_dialog import SyncDialog
+
+        def on_changed() -> None:
+            self._fill_titles()
+            self._fill_voice_glossaries()
+            self.pipeline.reload()
+
+        SyncDialog(self, on_changed=on_changed).exec()
 
     def _on_word_added(self, entry, existed: bool) -> None:
         if existed:
