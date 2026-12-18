@@ -694,11 +694,16 @@ class MainWindow(QWidget):
             vdd = Dropdown(tr("Визуальный контекст (Vision)"), vision_items, vmode)
             vdd.changed.connect(self._set_vision_mode)
             self.keys_lay.addWidget(vdd)
-            if vmode == "full":
-                note(tr("В режиме Live отправка картинок заметно увеличивает расход токенов API. "
-                        "Для точных рамок лучше всего подходят Gemini и Qwen-VL."))
-            elif vmode == "context":
-                note(tr("В режиме Live отправка картинок заметно увеличивает расход токенов API."))
+            if vmode != "off":
+                vlive = SwitchRow(
+                    tr("Использовать Vision в режиме Live"),
+                    tr("При прокрутке картинки отправляются в ИИ — заметно повышает расход токенов"),
+                    bool(self.cfg.get("vision_in_live", False)),
+                )
+                vlive.toggled.connect(lambda v: self._set("vision_in_live", v))
+                self.keys_lay.addWidget(vlive)
+                if vmode == "full":
+                    note(tr("Для точных рамок в полном Vision лучше всего подходят Gemini и Qwen-VL."))
         relayout(self.keys_box)
 
     # ---------------------------------------------------------------- тайтл и глоссарий

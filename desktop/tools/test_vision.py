@@ -15,6 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -209,11 +210,64 @@ def test_pipeline_and_studio_full_vision() -> None:
     pipe.close()
 
 
+def test_dhash_cache_and_live_toggle() -> None:
+    # Перцептивный dHash: одинаковые и почти одинаковые кадры совпадают, разные расходятся
+    x = np.linspace(0, 255, 200, dtype=np.uint8)
+    grad = np.tile(x, (160, 1))
+    img_a = Image.fromarray(np.stack([grad, grad, grad], axis=-1), "RGB")
+    img_a2 = img_a.copy()
+    img_a2.putpixel((0, 0), (255, 0, 0))
+    inv = 255 - grad
+    img_b = Image.fromarray(np.stack([inv, inv, inv], axis=-1), "RGB")
+
+    ha, ha2, hb = vision.dhash(img_a), vision.dhash(img_a2), vision.dhash(img_b)
+    check("dhash + hamming: похожий кадр в пределах порога, другой кадр далёк",
+          vision.hamming(ha, ha2) <= vision.DHASH_MAX_DIST and vision.hamming(ha, hb) > 20,
+          f"same={vision.hamming(ha, ha2)} diff={vision.hamming(ha, hb)}")
+
+    tmp = Path(tempfile.mkdtemp())
+    cfg = Config(tmp / "config.json")
+    cfg.update(source_lang="ja", target_lang="ru", translator="gemini", vision_mode="full", vision_in_live=False)
+    cfg["translators"]["gemini"]["api_key"] = "test-key"
+
+    calls = [0]
+
+    class CountingVisionLLM:
+        uses_llm = True
+        title = "CountingVision"
+
+        def translate(self, req: TranslateRequest) -> list[str]:
+            calls[0] += 1
+            req.vision_items = [{"box": [100, 100, 300, 500], "orig": "行くぞ", "tr": f"Кадр #{calls[0]}", "sfx": False}]
+            return [f"Кадр #{calls[0]}"]
+
+    pipe = Pipeline(cfg)
+    pipe._translator = CountingVisionLLM()
+    pipe._translator_key = "gemini"
+
+    r1 = pipe.process(img_a, translate=True, live=False)
+    r2 = pipe.process(img_a2, translate=True, live=False)
+    r3 = pipe.process(img_b, translate=True, live=False)
+    check("Full Vision dHash-кэш: повторный/похожий кадр не тратит запрос LLM, новый — вызывает",
+          calls[0] == 2 and r1.cache_hits == 0 and r2.cache_hits == 1
+          and r2.bubbles[0].translation == "Кадр #1" and r3.bubbles[0].translation == "Кадр #2",
+          f"calls={calls[0]} hits={(r1.cache_hits, r2.cache_hits, r3.cache_hits)}")
+
+    live_off = pipe._vision_mode(live=True)
+    cfg["vision_in_live"] = True
+    live_on = pipe._vision_mode(live=True)
+    check("vision_in_live: по умолчанию Vision отключён в Live и включается настройкой",
+          live_off == vision.VISION_OFF and live_on == vision.VISION_FULL,
+          f"live_off={live_off} live_on={live_on}")
+    pipe.close()
+
+
 def main() -> int:
     test_image_prep_and_tiling()
     test_parse_and_dedupe()
     test_multimodal_providers_and_fallback()
     test_pipeline_and_studio_full_vision()
+    test_dhash_cache_and_live_toggle()
     failed = [r for r in rows if not r[0]]
     print(f"failed: {len(failed)}")
     return 1 if failed else 0

@@ -29,11 +29,32 @@ MAX_SIDE = 1280
 JPEG_QUALITY = 82
 TILE_HEIGHT = 1600
 TILE_OVERLAP = 160
+DHASH_MAX_DIST = 4
 
 
 def normalize_mode(mode: str | None) -> str:
     m = (mode or VISION_OFF).strip().lower()
     return m if m in VISION_MODES else VISION_OFF
+
+
+def dhash(img: Image.Image) -> int:
+    """64-битный перцептивный dHash кадра (9×8 grayscale) для кэширования Full Vision."""
+    small = img.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
+    px = np.asarray(small, dtype=np.int16)
+    bits = 0
+    bit = 1
+    for y in range(8):
+        row = px[y]
+        for x in range(8):
+            if row[x] < row[x + 1]:
+                bits |= bit
+            bit <<= 1
+    return bits
+
+
+def hamming(a: int, b: int) -> int:
+    """Расстояние Хэмминга между двумя 64-битными dHash."""
+    return bin((a ^ b) & 0xFFFFFFFFFFFFFFFF).count("1")
 
 
 def _resize(img: Image.Image, max_side: int) -> tuple[Image.Image, float]:

@@ -9,10 +9,12 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 import threading
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +30,7 @@ _IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(1, 3, 
 
 _MANGA_BOS = 2
 _MANGA_EOS = 3
+_MANGA_MAX_REPEAT = 6
 _MANGA_SPECIAL = {"[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]"}
 
 
@@ -200,6 +203,18 @@ class OnnxOcrBackend(OcrBackend):
         self._dicts: dict[str, list[str]] = {}
         self._fallback: OcrBackend | None = None
 
+    def prefers_single_pass(self, lang: str) -> bool:
+        """DBNet + manga-ocr / PP-OCRv5 сами читают тёмные и пёстрые фоны —
+        многопроходные фильтры enhance только кратно замедляют работу."""
+        mod_id = ocr_models.module_for_lang(lang)
+        return ocr_models.model_ready(mod_id, self._base_dir)
+
+    def _crop_workers(self) -> int:
+        if not bool(self.cfg.get("parallel_ocr", True)):
+            return 1
+        cores = os.cpu_count() or 2
+        return min(4, max(1, cores // 2))
+
     def _ort(self):
         try:
             import onnxruntime as ort
@@ -214,6 +229,11 @@ class OnnxOcrBackend(OcrBackend):
                 ort = self._ort()
                 opts = ort.SessionOptions()
                 opts.log_severity_level = 3
+                cores = os.cpu_count() or 2
+                if key == "detector":
+                    opts.intra_op_num_threads = min(4, cores)
+                else:
+                    opts.intra_op_num_threads = max(1, cores // self._crop_workers())
                 sess = ort.InferenceSession(str(path), sess_options=opts, providers=["CPUExecutionProvider"])
                 self._sessions[key] = sess
             return sess
@@ -250,6 +270,8 @@ class OnnxOcrBackend(OcrBackend):
 
         dec_inputs = {i.name for i in dec.get_inputs()}
         token_ids: list[int] = [_MANGA_BOS]
+        last_id = -1
+        repeat_count = 0
         for _ in range(160):
             feed: dict[str, np.ndarray] = {
                 "input_ids": np.array([token_ids], dtype=np.int64),
@@ -261,6 +283,13 @@ class OnnxOcrBackend(OcrBackend):
             next_id = int(np.argmax(logits[0, -1]))
             if next_id == _MANGA_EOS:
                 break
+            if next_id == last_id:
+                repeat_count += 1
+                if repeat_count >= _MANGA_MAX_REPEAT:
+                    break
+            else:
+                last_id = next_id
+                repeat_count = 1
             token_ids.append(next_id)
         return decode_manga_tokens(token_ids[1:], vocab)
 
@@ -288,16 +317,25 @@ class OnnxOcrBackend(OcrBackend):
         prob_map = det.run(None, {det_in: det_tensor})[0]
         boxes = detect_boxes(prob_map, rgb.width, rgb.height)
 
-        out: list[TextLine] = []
+        crops: list[tuple[Box, Image.Image]] = []
         for box in boxes:
             crop = rgb.crop((int(box.x), int(box.y), int(box.x2), int(box.y2)))
-            if crop.width < 2 or crop.height < 2:
-                continue
+            if crop.width >= 2 and crop.height >= 2:
+                crops.append((box, crop))
+
+        def _rec_one(item: tuple[Box, Image.Image]) -> TextLine | None:
+            box, crop = item
             if mod_id == "manga_ocr":
                 text = self._recognize_manga_crop(crop, mod_dir)
                 conf = 1.0
             else:
                 text, conf = self._recognize_paddle_crop(crop, mod_id, mod_dir)
-            if text:
-                out.append(TextLine(box=box, text=text, conf=conf))
-        return out
+            return TextLine(box=box, text=text, conf=conf) if text else None
+
+        workers = self._crop_workers()
+        if len(crops) > 1 and workers > 1:
+            with ThreadPoolExecutor(max_workers=min(workers, len(crops)), thread_name_prefix="onnx-crop") as pool:
+                results = list(pool.map(_rec_one, crops))
+        else:
+            results = [_rec_one(item) for item in crops]
+        return [ln for ln in results if ln is not None]

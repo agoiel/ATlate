@@ -57,6 +57,8 @@ class Settings(ctx: Context) {
     /** Vision-режим для ИИ: off | context (Set-of-Mark) | full (ИИ вместо OCR) */
     var visionMode by str("vision_mode", Vision.OFF)
     var visionMaxSide by int("vision_max_side", Vision.MAX_SIDE)
+    /** Использовать Vision в режиме Live (по умолчанию выкл ради экономии токенов) */
+    var visionInLive by bool("vision_in_live", false)
 
     var bubbleGap by float("bubble_gap", 1.1f)
     /** Сколько проходов распознавания: 1 — быстрый, 2 — тщательный, 3 — максимальный */

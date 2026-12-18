@@ -534,6 +534,7 @@ object Sync {
             val stream = if (code < 400) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
             if (code == 401) throw IllegalStateException(tr("Неверный код или устаревший QR-код — откройте окно синхронизации на ПК заново"))
+            if (code == 429) throw IllegalStateException(tr("Слишком много неверных попыток ввода кода — откройте окно синхронизации на ПК заново"))
             if (code >= 400) throw IllegalStateException(trf("Ошибка синхронизации (%s)", code))
             val resp = JSONObject(text)
             val bundle = resp.getJSONObject("bundle")

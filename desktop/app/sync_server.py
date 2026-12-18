@@ -11,6 +11,7 @@ import json
 import secrets
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
@@ -18,6 +19,8 @@ from typing import Callable
 from . import sync
 
 MAX_BODY_BYTES = 15 * 1024 * 1024   # 15 МБ — достаточно для сотен глоссариев и тысяч слов
+MAX_PIN_ATTEMPTS = 5                # после 5 неверных PIN ручной ввод блокируется до перезапуска окна
+PIN_FAIL_DELAY = 1.0                # пауза после неверного PIN, секунды
 
 
 def local_ips() -> list[str]:
@@ -53,7 +56,8 @@ class SyncServer:
 
     def __init__(self, glossary_dir: Path | None = None, vocab_path: Path | None = None,
                  titles_dir: Path | None = None, host: str = "0.0.0.0", port: int = 0,
-                 on_synced: Callable[[sync.SyncStats], None] | None = None):
+                 on_synced: Callable[[sync.SyncStats], None] | None = None,
+                 pin_delay: float = PIN_FAIL_DELAY):
         self.glossary_dir = glossary_dir
         self.vocab_path = vocab_path
         self.titles_dir = titles_dir
@@ -65,16 +69,33 @@ class SyncServer:
         self._bind_host = host
         self._bind_port = port
         self.port: int = 0
+        self._auth_lock = threading.Lock()
+        self._pin_failures = 0
+        self._pin_delay = max(0.0, float(pin_delay))
 
-    def _authorized(self, headers) -> bool:
+    def _check_auth(self, headers) -> tuple[bool, int]:
+        """Проверить токен (QR) или 6-значный PIN с защитой от перебора (HTTP 429 после 5 ошибок)."""
         auth = (headers.get("Authorization") or "").strip()
         if auth.startswith("Bearer "):
             if hmac.compare_digest(auth[7:].strip(), self.token):
-                return True
+                return True, 200
         pin = (headers.get("X-Sync-Pin") or "").strip()
-        if pin and hmac.compare_digest(pin, self.pin):
-            return True
-        return False
+        if pin:
+            with self._auth_lock:
+                if self._pin_failures >= MAX_PIN_ATTEMPTS:
+                    return False, 429
+                if hmac.compare_digest(pin, self.pin):
+                    self._pin_failures = 0
+                    return True, 200
+                self._pin_failures += 1
+            if self._pin_delay > 0:
+                time.sleep(self._pin_delay)
+            return False, 401
+        return False, 401
+
+    def _authorized(self, headers) -> bool:
+        ok, _ = self._check_auth(headers)
+        return ok
 
     def start(self) -> int:
         parent = self
@@ -95,8 +116,9 @@ class SyncServer:
                 if self.path != "/ping":
                     self._send_json(404, {"error": "not found"})
                     return
-                if not parent._authorized(self.headers):
-                    self._send_json(401, {"error": "unauthorized"})
+                ok, code = parent._check_auth(self.headers)
+                if not ok:
+                    self._send_json(code, {"error": "too many pin attempts" if code == 429 else "unauthorized"})
                     return
                 self._send_json(200, {"ok": True, "app": "ATlate", "version": sync.VERSION})
 
@@ -104,8 +126,9 @@ class SyncServer:
                 if self.path != "/sync":
                     self._send_json(404, {"error": "not found"})
                     return
-                if not parent._authorized(self.headers):
-                    self._send_json(401, {"error": "unauthorized"})
+                ok, code = parent._check_auth(self.headers)
+                if not ok:
+                    self._send_json(code, {"error": "too many pin attempts" if code == 429 else "unauthorized"})
                     return
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
