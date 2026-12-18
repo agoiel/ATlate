@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import re
 import threading
@@ -71,6 +72,7 @@ class Pipeline:
         self.glossary: Glossary | None = None
         self._glossary_name = None
         self.cache: OrderedDict[str, str] = OrderedDict()
+        self._vision_cache: OrderedDict[tuple[int, str], list] = OrderedDict()
         self.history: deque[tuple[str, str]] = deque(maxlen=titles.MAX_HISTORY)
         self._title_id: str | None = None
         self._pool: ThreadPoolExecutor | None = None
@@ -100,6 +102,7 @@ class Pipeline:
     def reset_session(self) -> None:
         """Забыть контекст в памяти; контекст тайтла перечитается с диска."""
         self.cache.clear()
+        self._vision_cache.clear()
         self.history.clear()
         self._title_id = None
         self.reset_auto()
@@ -110,6 +113,7 @@ class Pipeline:
         if tid == self._title_id:
             return
         self.cache.clear()
+        self._vision_cache.clear()
         self.history.clear()
         t = titles.load(tid)
         if t:
@@ -132,6 +136,7 @@ class Pipeline:
         self._translator = None
         self._fallbacks.clear()
         self._glossary_name = None
+        self._vision_cache.clear()
         if self.cfg["ocr_engine"] != self._ocr_name:
             self._ocr = None
 
@@ -310,7 +315,10 @@ class Pipeline:
         checkpoint — вызывается перед каждым проходом (пауза и остановка Студии).
         """
         ocr = self.ocr
-        keys = enhance.variant_keys(mode)
+        if getattr(ocr, "prefers_single_pass", None) and ocr.prefers_single_pass(lang):
+            keys = ["orig"]
+        else:
+            keys = enhance.variant_keys(mode)
         src = enhance.Source(image)
         threads = parallelism(len(keys), live) if parallel and ocr.supports_parallel else 1
         if max_threads > 0:
@@ -353,11 +361,38 @@ class Pipeline:
         return lines, passes, stats, threads
 
     # ------------------------------------------------------------ основная работа
-    def _vision_mode(self) -> str:
+    def _vision_mode(self, live: bool = False) -> str:
         mode = vision.normalize_mode(self.cfg.get("vision_mode"))
         if mode == vision.VISION_OFF:
             return vision.VISION_OFF
+        if live and not bool(self.cfg.get("vision_in_live", False)):
+            return vision.VISION_OFF
         return mode if self.translator.uses_llm else vision.VISION_OFF
+
+    def _vision_cache_get(self, frame_hash: int, scope: str) -> list | None:
+        best_key: tuple[int, str] | None = None
+        best_dist = vision.DHASH_MAX_DIST + 1
+        for k in self._vision_cache:
+            h, sc = k
+            if sc != scope:
+                continue
+            d = vision.hamming(h, frame_hash)
+            if d <= vision.DHASH_MAX_DIST and d < best_dist:
+                best_dist = d
+                best_key = k
+                if d == 0:
+                    break
+        if best_key is None:
+            return None
+        self._vision_cache.move_to_end(best_key)
+        return copy.deepcopy(self._vision_cache[best_key])
+
+    def _vision_cache_put(self, frame_hash: int, scope: str, bubbles: list) -> None:
+        key = (frame_hash, scope)
+        self._vision_cache[key] = copy.deepcopy(bubbles)
+        self._vision_cache.move_to_end(key)
+        while len(self._vision_cache) > 20:
+            self._vision_cache.popitem(last=False)
 
     def _process_full_vision(self, image: Image.Image, result: PageResult, watch: _Stopwatch,
                              screen: bool, t0: float) -> PageResult:
@@ -367,6 +402,26 @@ class Pipeline:
         glossary = self._load_glossary()
         if glossary is not None and not glossary.fits(cfg["target_lang"]):
             glossary = None
+        skip_sfx = bool(cfg.get("skip_free_text", False)) and not screen
+        frame_hash = vision.dhash(image)
+        scope = (f"{src_code}>{cfg['target_lang']}|{cfg['translator']}|"
+                 f"{self._glossary_name or ''}|{int(screen)}|{int(skip_sfx)}|{image.width}x{image.height}")
+        cached = self._vision_cache_get(frame_hash, scope)
+        if cached is not None:
+            result.bubbles = cached
+            result.line_count = len(result.bubbles)
+            result.cache_hits = len(result.bubbles)
+            result.timings["ocr"] = 0.0
+            result.timings["bubbles"] = 0.0
+            result.timings["translate"] = time.perf_counter() - t0
+            watch.mark("Vision (cache)")
+            result.debug = DebugInfo(
+                stages=list(watch.stages), total_ms=watch.total(),
+                lines=len(result.bubbles), bubbles=len(result.bubbles),
+                cache_hits=result.cache_hits, note="Vision full · cache",
+            )
+            return result
+
         RateLimit.interval = max(0.0, float(cfg.get("request_interval", 1.0)))
         n_ctx = int(cfg["context_size"])
         collect = bool(glossary and glossary.auto and tor.uses_llm
@@ -374,7 +429,6 @@ class Pipeline:
         gloss_entries = (glossary.entries[:60]
                          if glossary and not (self._glossary_name or "").startswith("universal_")
                          else [])
-        skip_sfx = bool(cfg.get("skip_free_text", False)) and not screen
         max_side = int(cfg.get("vision_max_side", vision.MAX_SIDE))
         arr = np.asarray(image.convert("RGB"))
         tiles = vision.slice_webtoon(image)
@@ -406,6 +460,8 @@ class Pipeline:
 
         result.bubbles = vision.dedupe_bubbles(all_bubbles)
         result.line_count = len(result.bubbles)
+        if not result.error:
+            self._vision_cache_put(frame_hash, scope, result.bubbles)
         if collect and all_terms:
             self._grow_glossary(glossary, all_terms, [b.text for b in result.bubbles], cfg["target_lang"])
         for b in result.bubbles:
@@ -436,7 +492,7 @@ class Pipeline:
         watch = _Stopwatch()
         self._sync_title()
 
-        if translate and self._vision_mode() == vision.VISION_FULL:
+        if translate and self._vision_mode(live=live) == vision.VISION_FULL:
             return self._process_full_vision(image, result, watch, screen, t0)
 
         note = ""
@@ -517,7 +573,7 @@ class Pipeline:
                 for b in todo:
                     groups.setdefault(b.lang or lang, []).append(b)
                 for code, group in groups.items():
-                    self._translate(group, code, image=image)
+                    self._translate(group, code, image=image, live=live)
             except TranslateError as e:
                 result.error = str(e)
             self._persist_title()
@@ -595,7 +651,8 @@ class Pipeline:
         src = languages.detect(text, c['source_lang'])
         return f"{src}>{c['target_lang']}|{c['translator']}|{_norm(text)}"
 
-    def _translate(self, bubbles, src_code: str, image: Image.Image | None = None) -> None:
+    def _translate(self, bubbles, src_code: str, image: Image.Image | None = None,
+                   live: bool = False) -> None:
         cfg = self.cfg
         texts = [b.text for b in bubbles]
         glossary = self._load_glossary()
@@ -610,8 +667,7 @@ class Pipeline:
             history=list(self.history)[-n_ctx:] if n_ctx > 0 else [],
             screen=cfg.get("content_mode") == "screen",
         )
-        if (image is not None and tor.uses_llm
-                and vision.normalize_mode(cfg.get("vision_mode")) == vision.VISION_CONTEXT):
+        if image is not None and self._vision_mode(live=live) == vision.VISION_CONTEXT:
             boxes = [b.box for b in bubbles if hasattr(b, "box")]
             if len(boxes) == len(bubbles):
                 max_side = int(cfg.get("vision_max_side", vision.MAX_SIDE))

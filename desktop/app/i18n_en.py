@@ -789,8 +789,9 @@ EN: dict[str, str] = {
     'ИИ видит страницу с номерами облаков: пол, тон и правка ошибок OCR': 'AI sees the page with numbered bubbles: gender, tone and OCR fixes',
     'Полный Vision (без OCR)': 'Full Vision (no OCR)',
     'ИИ сам ищет текст и звуки (SFX); точные рамки лучше всего у Gemini и Qwen-VL': 'AI finds text and SFX itself; accurate boxes work best on Gemini and Qwen-VL',
-    'В режиме Live отправка картинок заметно увеличивает расход токенов API.': 'In Live mode, sending images significantly increases API token usage.',
-    'В режиме Live отправка картинок заметно увеличивает расход токенов API. Для точных рамок лучше всего подходят Gemini и Qwen-VL.': 'In Live mode, sending images significantly increases API token usage. Gemini and Qwen-VL work best for accurate boxes.',
+    'Использовать Vision в режиме Live': 'Use Vision in Live mode',
+    'При прокрутке картинки отправляются в ИИ — заметно повышает расход токенов': 'Sends images to AI while scrolling — significantly increases token usage',
+    'Для точных рамок в полном Vision лучше всего подходят Gemini и Qwen-VL.': 'Gemini and Qwen-VL work best for accurate boxes in Full Vision.',
     'Модель не поддерживает картинки — переведено текстом': 'Model does not support images — translated as text',
     # Синхронизация ПК ↔ Android
     'Синхронизация с Android': 'Sync with Android',

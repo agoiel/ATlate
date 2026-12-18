@@ -29,6 +29,7 @@ object Vision {
     const val JPEG_QUALITY = 82
     const val TILE_HEIGHT = 1600
     const val TILE_OVERLAP = 160
+    const val DHASH_MAX_DIST = 4
 
     data class VisionItem(
         val box: List<Float>,
@@ -41,6 +42,93 @@ object Vision {
         CONTEXT -> CONTEXT
         FULL -> FULL
         else -> OFF
+    }
+
+    /** Итоговый Vision-режим с учётом поддержки ИИ и настройки «Использовать Vision в режиме Live». */
+    fun effectiveMode(mode: String?, usesLlm: Boolean, live: Boolean, visionInLive: Boolean): String {
+        if (!usesLlm) return OFF
+        if (live && !visionInLive) return OFF
+        return normalizeMode(mode)
+    }
+
+    /** 64-битный dHash из массива яркостей 9×8 (чистая функция — тестируется на JVM без Bitmap). */
+    fun dhashFromGray(gray: IntArray): Long {
+        if (gray.size < 72) return 0L
+        var bits = 0L
+        for (y in 0 until 8) {
+            val row = y * 9
+            for (x in 0 until 8) {
+                if (gray[row + x] < gray[row + x + 1]) {
+                    bits = bits or (1L shl (y * 8 + x))
+                }
+            }
+        }
+        return bits
+    }
+
+    /** 64-битный перцептивный dHash кадра (9×8 grayscale) для кэширования Full Vision. */
+    fun dhash(bmp: Bitmap): Long {
+        val small = Bitmap.createScaledBitmap(bmp, 9, 8, true)
+        val px = IntArray(72)
+        small.getPixels(px, 0, 9, 0, 0, 9, 8)
+        if (small !== bmp) small.recycle()
+        val gray = IntArray(72) { i ->
+            val c = px[i]
+            (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
+        }
+        return dhashFromGray(gray)
+    }
+
+    /** Расстояние Хэмминга между двумя 64-битными dHash. */
+    fun hamming(a: Long, b: Long): Int = java.lang.Long.bitCount(a xor b)
+
+    fun copyBubble(b: Bubble): Bubble = Bubble(b.box, b.lines, b.text).also {
+        it.kind = b.kind
+        it.bgColor = b.bgColor
+        it.translation = b.translation
+        it.skipReason = b.skipReason
+        it.lang = b.lang
+        it.angle = b.angle
+        it.tiltW = b.tiltW
+        it.tiltH = b.tiltH
+        it.tiltCx = b.tiltCx
+        it.tiltCy = b.tiltCy
+        it.tiltLineH = b.tiltLineH
+    }
+
+    /** LRU-кэш результатов Full Vision по перцептивному dHash кадра (защищает от повторной траты токенов). */
+    class FrameCache(private val maxSize: Int = 20, private val maxDist: Int = DHASH_MAX_DIST) {
+        private data class Key(val hash: Long, val scope: String)
+        private val map = LinkedHashMap<Key, List<Bubble>>(maxSize + 1, 0.75f, true)
+
+        @Synchronized
+        fun get(hash: Long, scope: String): List<Bubble>? {
+            var bestKey: Key? = null
+            var bestDist = maxDist + 1
+            for (k in map.keys) {
+                if (k.scope != scope) continue
+                val d = hamming(k.hash, hash)
+                if (d <= maxDist && d < bestDist) {
+                    bestDist = d
+                    bestKey = k
+                    if (d == 0) break
+                }
+            }
+            val found = bestKey?.let { map[it] } ?: return null
+            return found.map { copyBubble(it) }
+        }
+
+        @Synchronized
+        fun put(hash: Long, scope: String, bubbles: List<Bubble>) {
+            map[Key(hash, scope)] = bubbles.map { copyBubble(it) }
+            while (map.size > maxSize) {
+                val it = map.entries.iterator()
+                if (it.hasNext()) { it.next(); it.remove() } else break
+            }
+        }
+
+        @Synchronized
+        fun clear() = map.clear()
     }
 
     /** Диапазоны (yStart, yEnd) для вертикальной нарезки длинных вебтун-лент (h > 2.5 * w). */

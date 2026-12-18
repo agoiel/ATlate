@@ -142,7 +142,7 @@ def test_file_and_wifi_server() -> None:
 
     # Локальный Wi-Fi HTTP-сервер + QR URI
     seen_stats: list[sync.SyncStats] = []
-    srv = SyncServer(g_dir, v_path, t_dir, host="127.0.0.1", port=0, on_synced=seen_stats.append)
+    srv = SyncServer(g_dir, v_path, t_dir, host="127.0.0.1", port=0, on_synced=seen_stats.append, pin_delay=0.0)
     port = srv.start()
     try:
         uri = srv.uri("127.0.0.1")
@@ -186,9 +186,29 @@ def test_file_and_wifi_server() -> None:
         check("segno: установлен в окружении", False, "segno not installed")
 
 
+def test_pin_rate_limit() -> None:
+    tmp = Path(tempfile.mkdtemp())
+    srv = SyncServer(tmp / "g", tmp / "v.json", tmp / "t", host="127.0.0.1", port=0, pin_delay=0.0)
+    port = srv.start()
+    try:
+        wrong_pin = "000000" if srv.pin != "000000" else "999999"
+        codes = [
+            requests.get(f"http://127.0.0.1:{port}/ping", headers={"X-Sync-Pin": wrong_pin}, timeout=5).status_code
+            for _ in range(5)
+        ]
+        r_locked = requests.get(f"http://127.0.0.1:{port}/ping", headers={"X-Sync-Pin": srv.pin}, timeout=5)
+        r_qr = requests.get(f"http://127.0.0.1:{port}/ping", headers={"Authorization": f"Bearer {srv.token}"}, timeout=5)
+        check("SyncServer: после 5 неверных PIN возвращает 429, но QR-токен работает",
+              codes == [401] * 5 and r_locked.status_code == 429 and r_qr.status_code == 200,
+              f"codes={codes}, locked={r_locked.status_code}, qr={r_qr.status_code}")
+    finally:
+        srv.stop()
+
+
 def main() -> int:
     test_merge_rules()
     test_file_and_wifi_server()
+    test_pin_rate_limit()
     failed = [r for r in rows if not r[0]]
     print(f"failed: {len(failed)}")
     return 1 if failed else 0

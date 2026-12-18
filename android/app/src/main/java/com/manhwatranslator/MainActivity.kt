@@ -483,10 +483,16 @@ class MainActivity : Activity() {
             }
             vdd.select(vmode)
             keysBox.addView(vdd, lp().margins(this, top = 14))
-            if (vmode == Vision.FULL) {
-                note(tr("В режиме Live отправка картинок заметно увеличивает расход токенов API. Для точных рамок лучше всего подходят Gemini и Qwen-VL."))
-            } else if (vmode == Vision.CONTEXT) {
-                note(tr("В режиме Live отправка картинок заметно увеличивает расход токенов API."))
+            if (vmode != Vision.OFF) {
+                keysBox.addView(SwitchRow(
+                    this,
+                    tr("Использовать Vision в режиме Live"),
+                    tr("При прокрутке картинки отправляются в ИИ — заметно повышает расход токенов"),
+                    s.visionInLive,
+                ) { s.visionInLive = it }, lp().margins(this, top = 6))
+                if (vmode == Vision.FULL) {
+                    note(tr("Для точных рамок в полном Vision лучше всего подходят Gemini и Qwen-VL."))
+                }
             }
         }
     }

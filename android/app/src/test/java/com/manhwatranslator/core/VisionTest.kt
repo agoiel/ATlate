@@ -114,4 +114,36 @@ class VisionTest {
         assertTrue(clBody.getString("system").contains("0..1000"))
         assertFalse(clBody.getString("system").contains("numbered red boxes"))
     }
+
+    @Test
+    fun dhashAndFrameCacheReuseSimilarFrames() {
+        val grad = IntArray(72) { idx -> (idx % 9) * 28 }
+        val inv = IntArray(72) { idx -> (8 - (idx % 9)) * 28 }
+        val h1 = Vision.dhashFromGray(grad)
+        val h2 = Vision.dhashFromGray(inv)
+        assertEquals(0, Vision.hamming(h1, h1))
+        assertEquals(64, Vision.hamming(h1, h2))
+
+        val cache = Vision.FrameCache(maxSize = 2)
+        val b = Bubble(Box(10f, 20f, 100f, 50f), emptyList(), "안녕").apply { translation = "Привет" }
+        cache.put(h1, "scope1", listOf(b))
+
+        // Похожий кадр (расстояние Хэмминга = 2 <= 4) попадает в кэш и возвращает независимую копию
+        val hit = cache.get(h1 xor 0b101L, "scope1")
+        assertTrue(hit != null && hit.size == 1 && hit[0].translation == "Привет")
+        hit!![0].translation = "Изменено"
+        assertEquals("Привет", cache.get(h1, "scope1")!![0].translation)
+
+        // Другой scope или далёкий кадр — промах
+        assertEquals(null, cache.get(h1, "scope2"))
+        assertEquals(null, cache.get(h2, "scope1"))
+    }
+
+    @Test
+    fun effectiveModeRespectsLiveToggle() {
+        assertEquals(Vision.OFF, Vision.effectiveMode(Vision.FULL, usesLlm = true, live = true, visionInLive = false))
+        assertEquals(Vision.FULL, Vision.effectiveMode(Vision.FULL, usesLlm = true, live = true, visionInLive = true))
+        assertEquals(Vision.CONTEXT, Vision.effectiveMode(Vision.CONTEXT, usesLlm = true, live = false, visionInLive = false))
+        assertEquals(Vision.OFF, Vision.effectiveMode(Vision.FULL, usesLlm = false, live = false, visionInLive = true))
+    }
 }
