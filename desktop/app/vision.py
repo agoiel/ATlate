@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import io
+from collections import deque
 from typing import Sequence
 
 import numpy as np
@@ -157,6 +158,110 @@ def _sample_bg(arr: np.ndarray | None, box: Box, sfx: bool) -> tuple[str, tuple[
     return "box", rgb
 
 
+def snap_to_bubble(arr: np.ndarray | None, box: Box, bg_rgb: tuple[int, int, int],
+                   tol: int = 75) -> Box:
+    """Подтянуть приблизительную рамку Full Vision к реальному контуру облака по пикселям.
+
+    Выполняет ограниченный flood-fill по цвету фона облака внутри расширенного окна вокруг
+    рамки. Если фон «утекает» за границы окна (белый лист без контура) или площадь/IoU
+    сильно расходятся с исходной рамкой, безопасно возвращает исходный ``box``.
+    """
+    if arr is None or arr.ndim != 3 or arr.size == 0 or box.w < 16 or box.h < 16:
+        return box
+    h, w = arr.shape[:2]
+    pad_x = min(80, max(16, int(box.w * 0.4)))
+    pad_y = min(80, max(16, int(box.h * 0.4)))
+    wx1 = max(0, int(box.x) - pad_x)
+    wy1 = max(0, int(box.y) - pad_y)
+    wx2 = min(w, int(box.x2) + pad_x)
+    wy2 = min(h, int(box.y2) + pad_y)
+    ww, wh = wx2 - wx1, wy2 - wy1
+    if ww < 8 or wh < 8:
+        return box
+
+    step = max(1, max(ww, wh) // 160)
+    sub = arr[wy1:wy2:step, wx1:wx2:step, :3].astype(np.int16)
+    gh, gw = sub.shape[:2]
+    if gh < 4 or gw < 4:
+        return box
+
+    bg = np.array(bg_rgb, dtype=np.int16)
+    mask = np.abs(sub - bg).sum(axis=2) <= tol
+
+    bx1 = max(0, min(gw - 1, int((box.x - wx1) / step)))
+    by1 = max(0, min(gh - 1, int((box.y - wy1) / step)))
+    bx2 = max(bx1 + 1, min(gw, int((box.x2 - wx1 + step - 1) / step)))
+    by2 = max(by1 + 1, min(gh, int((box.y2 - wy1 + step - 1) / step)))
+    box_cells = (bx2 - bx1) * (by2 - by1)
+    if box_cells <= 0 or int(mask[by1:by2, bx1:bx2].sum()) < max(4, int(box_cells * 0.15)):
+        return box
+
+    visited = np.zeros((gh, gw), dtype=np.bool_)
+    best: tuple[int, int, int, int, int, int] | None = None   # (in_box, min_x, min_y, max_x, max_y, touches)
+
+    for sy in range(by1, by2):
+        for sx in range(bx1, bx2):
+            if visited[sy, sx] or not mask[sy, sx]:
+                continue
+            q: deque[tuple[int, int]] = deque([(sy, sx)])
+            visited[sy, sx] = True
+            in_box = 0
+            min_x = max_x = sx
+            min_y = max_y = sy
+            t_top = t_bot = t_left = t_right = False
+            while q:
+                cy, cx = q.popleft()
+                if bx1 <= cx < bx2 and by1 <= cy < by2:
+                    in_box += 1
+                if cx < min_x:
+                    min_x = cx
+                if cx > max_x:
+                    max_x = cx
+                if cy < min_y:
+                    min_y = cy
+                if cy > max_y:
+                    max_y = cy
+                if cy == 0:
+                    t_top = True
+                if cy == gh - 1:
+                    t_bot = True
+                if cx == 0:
+                    t_left = True
+                if cx == gw - 1:
+                    t_right = True
+                for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                    if 0 <= ny < gh and 0 <= nx < gw and not visited[ny, nx] and mask[ny, nx]:
+                        visited[ny, nx] = True
+                        q.append((ny, nx))
+            touches = int(t_top) + int(t_bot) + int(t_left) + int(t_right)
+            if best is None or in_box > best[0]:
+                best = (in_box, min_x, min_y, max_x, max_y, touches)
+
+    if best is None or best[5] >= 3:
+        return box
+
+    _, min_x, min_y, max_x, max_y, _ = best
+    sx1 = float(wx1 + min_x * step)
+    sy1 = float(wy1 + min_y * step)
+    sx2 = float(min(wx2, wx1 + (max_x + 1) * step))
+    sy2 = float(min(wy2, wy1 + (max_y + 1) * step))
+    sw, sh = sx2 - sx1, sy2 - sy1
+    inset = min(4.0, min(sw, sh) * 0.04)
+    if sw > inset * 2 + 6 and sh > inset * 2 + 6:
+        sx1 += inset
+        sy1 += inset
+        sw -= inset * 2
+        sh -= inset * 2
+    snapped = Box(sx1, sy1, sw, sh)
+    orig_area = box.w * box.h
+    snap_area = snapped.w * snapped.h
+    if snap_area < orig_area * 0.35 or snap_area > orig_area * 1.85:
+        return box
+    if _iou(box, snapped) < 0.35:
+        return box
+    return snapped
+
+
 def parse_vision_boxes(items: Sequence[dict], width: int, height: int, y_offset: int = 0,
                        arr: np.ndarray | None = None, skip_sfx: bool = False,
                        default_lang: str = "en", screen: bool = False) -> list[Bubble]:
@@ -198,6 +303,8 @@ def parse_vision_boxes(items: Sequence[dict], width: int, height: int, y_offset:
             continue
         box = Box(x, y, bw, bh)
         kind, bg = _sample_bg(arr, box, sfx)
+        if not screen and not sfx and kind in ("bubble", "box") and arr is not None:
+            box = snap_to_bubble(arr, box, bg)
         if screen:
             kind = "screen"
         line = TextLine(box, orig or tr_text)
