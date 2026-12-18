@@ -262,12 +262,34 @@ def test_dhash_cache_and_live_toggle() -> None:
     pipe.close()
 
 
+def test_snap_to_bubble() -> None:
+    # 1. Белое облако [100..260, 80..200] на тёмном фоне, с чёрным текстом внутри;
+    #    ИИ дал слегка неточную рамку (сдвинутую и великоватую)
+    arr = np.full((300, 400, 3), 40, dtype=np.uint8)
+    arr[80:200, 100:260] = 250
+    arr[125:145, 130:220] = 20   # «строка текста» внутри облака
+    loose = Box(85, 70, 190, 145)
+    snapped = vision.snap_to_bubble(arr, loose, (250, 250, 250))
+    check("snap_to_bubble: подтягивает неточную рамку к реальным границам облака",
+          abs(snapped.x - 104) <= 6 and abs(snapped.y - 84) <= 6
+          and abs(snapped.x2 - 256) <= 6 and abs(snapped.y2 - 196) <= 6,
+          f"loose={loose} snapped={snapped}")
+
+    # 2. Открытый белый лист без контура облака: защита от утечки сохраняет исходную рамку
+    white = np.full((300, 400, 3), 255, dtype=np.uint8)
+    white[120:140, 140:240] = 10
+    kept = vision.snap_to_bubble(white, loose, (255, 255, 255))
+    check("snap_to_bubble: не раздувает рамку на открытом белом листе без контура",
+          kept == loose, f"kept={kept}")
+
+
 def main() -> int:
     test_image_prep_and_tiling()
     test_parse_and_dedupe()
     test_multimodal_providers_and_fallback()
     test_pipeline_and_studio_full_vision()
     test_dhash_cache_and_live_toggle()
+    test_snap_to_bubble()
     failed = [r for r in rows if not r[0]]
     print(f"failed: {len(failed)}")
     return 1 if failed else 0

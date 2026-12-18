@@ -23,13 +23,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.manhwatranslator.core.DevLog
-import com.manhwatranslator.core.Sync
 import com.manhwatranslator.core.Enhance
-import com.manhwatranslator.core.Glossary
 import com.manhwatranslator.core.History
 import com.manhwatranslator.core.GlossaryStore
 import com.manhwatranslator.core.I18n
@@ -42,7 +37,6 @@ import com.manhwatranslator.core.PageResult
 import com.manhwatranslator.core.Pipeline
 import com.manhwatranslator.core.Settings
 import com.manhwatranslator.core.TitleStore
-import com.manhwatranslator.core.TitleProfile
 import com.manhwatranslator.core.Translators
 import com.manhwatranslator.core.Updates
 import com.manhwatranslator.core.OfflineModels
@@ -76,10 +70,8 @@ class MainActivity : Activity() {
     private lateinit var tgtPicker: PickerView
     /** Место для плашки «вышла новая версия» (пустое, пока её нет). */
     private lateinit var updateSlot: LinearLayout
-    private lateinit var glossPicker: PickerView
-    private lateinit var autoGloss: SwitchRow
-    private lateinit var autoGlossHint: android.widget.TextView
-    private lateinit var titlePicker: PickerView
+    private lateinit var titlesUi: MainTitles
+    private lateinit var syncUi: MainSync
     private lateinit var keysBox: LinearLayout
     private lateinit var translatorDropdown: Dropdown
     private var lastRunning: Boolean? = null
@@ -99,6 +91,24 @@ class MainActivity : Activity() {
         s = Settings(this)
         GlossaryStore.installBundled(this, s)
         ui = Ui(this)
+        syncUi = MainSync(
+            activity = this,
+            ui = ui,
+            main = main,
+            reqExport = REQ_SYNC_EXPORT,
+            reqImport = REQ_SYNC_IMPORT,
+            onSynced = { titlesUi.refresh(); notifyContextChanged() },
+            onToast = ::toast,
+        )
+        titlesUi = MainTitles(
+            activity = this,
+            s = s,
+            ui = ui,
+            onContextChanged = ::notifyContextChanged,
+            onResetSession = ::resetSession,
+            onOpenSync = { syncUi.openMenu() },
+            onToast = ::toast,
+        )
 
         val root = ui.vertical()
         root.addView(buildHero())
@@ -108,7 +118,7 @@ class MainActivity : Activity() {
         content.addView(updateSlot)
         content.addView(buildLanguages(), lp().margins(this, top = 16))
         content.addView(buildTranslator(), lp().margins(this, top = 14))
-        content.addView(buildGlossary(), lp().margins(this, top = 14))
+        content.addView(titlesUi.buildCard(), lp().margins(this, top = 14))
         content.addView(buildTuning(), lp().margins(this, top = 14))
         content.addView(buildDeveloper(), lp().margins(this, top = 14))
         content.addView(buildFeedback(), lp().margins(this, top = 14))
@@ -201,7 +211,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (s.autoLang) Ocr.requestAllModules(this) else Ocr.requestModules(this, Languages.src(s.sourceLang))
-        refreshGlossary()
+        titlesUi.refresh()
         renderLanguages()       // язык мог смениться автоопределением, пока окно было свёрнуто
         main.post(poll)
     }
@@ -349,7 +359,7 @@ class MainActivity : Activity() {
                     s.sourceLang = Languages.sources[which - 1].code
                     Ocr.requestModules(this, Languages.src(s.sourceLang))
                     GlossaryStore.switchUniversal(this, s)
-                    refreshGlossary()
+                    titlesUi.refresh()
                 }
                 renderLanguages()
                 d.dismiss()
@@ -363,7 +373,7 @@ class MainActivity : Activity() {
             .setSingleChoiceItems(items, cur) { d, which ->
                 s.targetLang = Languages.targets[which].code
                 renderLanguages()
-                refreshAutoGlossary()       // глоссарий мог стать неподходящим (или снова подходящим)
+                titlesUi.refreshAutoGlossary()       // глоссарий мог стать неподходящим (или снова подходящим)
                 d.dismiss()
             }.show()
     }
@@ -396,7 +406,7 @@ class MainActivity : Activity() {
     private fun selectTranslator(key: String) {
         s.translator = key
         translatorDropdown.select(key)
-        refreshAutoGlossary()       // пополнение глоссария работает только с ИИ-переводчиками
+        titlesUi.refreshAutoGlossary()       // пополнение глоссария работает только с ИИ-переводчиками
         keysBox.removeAllViews()
         fun field(label: String, value: String, hint: String, secret: Boolean = false, save: (String) -> Unit) {
             keysBox.addView(Field(this, label, value, hint, secret) { save(it.trim()) }, lp().margins(this, top = 12))
@@ -556,224 +566,12 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    // ---------------------------------------------------------------- тайтл и глоссарий
-    private fun buildGlossary(): View {
-        val card = ui.card()
-        card.addView(ui.cardHeader(tr("Тайтл"), R.drawable.ic_book, tr("Контекст, глоссарий, область и языки — свои у каждой манхвы")))
-        titlePicker = PickerView(this, tr("АКТИВНЫЙ ТАЙТЛ")) { pickTitle() }
-        card.addView(titlePicker, lp().margins(this, top = 14))
-        val trow = ui.horizontal()
-        val manage = PillButton(this, tr("Управление"), null, PillStyle.OUTLINE, 44)
-        manage.onClick { titleActions() }
-        val newTitle = PillButton(this, tr("Новый"), R.drawable.ic_plus, PillStyle.TONAL, 44)
-        newTitle.onClick { createTitle() }
-        trow.addView(manage, lp(0, weight = 1f))
-        trow.addView(newTitle, lp(0, weight = 1f).margins(this, start = 10))
-        card.addView(trow, lp().margins(this, top = 10))
-
-        glossPicker = PickerView(this, tr("ГЛОССАРИЙ")) { pickGlossary() }
-        card.addView(glossPicker, lp().margins(this, top = 16))
-        val row = ui.horizontal()
-        val edit = PillButton(this, tr("Изменить"), null, PillStyle.OUTLINE, 44)
-        edit.onClick { openGlossary(s.glossary.ifBlank { null }) }
-        val create = PillButton(this, tr("Новый"), R.drawable.ic_plus, PillStyle.TONAL, 44)
-        create.onClick { openGlossary(null) }
-        row.addView(edit, lp(0, weight = 1f))
-        row.addView(create, lp(0, weight = 1f).margins(this, start = 10))
-        card.addView(row, lp().margins(this, top = 10))
-        val autoNew = PillButton(this, tr("Авто-глоссарий"), R.drawable.ic_bolt, PillStyle.TONAL, 44)
-        autoNew.onClick { createAutoGlossary() }
-        card.addView(autoNew, lp().margins(this, top = 10))
-        autoGloss = SwitchRow(this, tr("Пополнять глоссарий сам"),
-            tr("ИИ-переводчик добавляет новые имена и термины, повторы пропускаются"), false) { setGlossaryAuto(it) }
-        card.addView(autoGloss, lp().margins(this, top = 6))
-        autoGlossHint = ui.caption("")
-        card.addView(autoGlossHint, lp().margins(this, top = 2))
-        val syncBtn = PillButton(this, tr("Синхронизация с ПК"), R.drawable.ic_refresh, PillStyle.TONAL, 44)
-        syncBtn.onClick { openSyncMenu() }
-        card.addView(syncBtn, lp().margins(this, top = 12))
-        return card
-    }
-
-    // ---------------------------------------------------------------- авто-глоссарий
-    private fun currentGlossary() = s.glossary.takeIf { it.isNotBlank() }?.let { GlossaryStore.load(this, it) }
-
-    /** Переключатель «Пополнять сам» — по текущему глоссарию; подсказка — почему он недоступен. */
-    private fun refreshAutoGlossary() {
-        if (!::autoGloss.isInitialized) return
-        val g = currentGlossary()
-        val universal = s.glossary.startsWith("universal_")
-        autoGloss.checked = g != null && g.auto && !universal
-        autoGloss.isEnabled = g != null && !universal
-        autoGloss.alpha = if (autoGloss.isEnabled) 1f else 0.5f
-        val llm = Translators.create(s).usesLlm
-        val hint = when {
-            g != null && !g.fits(s.targetLang) -> trf("Этот глоссарий — для перевода на %s, поэтому сейчас он не используется. Выберите другой или создайте авто-глоссарий.",
-                I18n.lower(Languages.nameOf(g.targetLang)))
-            g == null -> tr("Выберите или создайте глоссарий — или нажмите «Авто-глоссарий».")
-            universal -> tr("Встроенный универсальный глоссарий не пополняется — нажмите «Авто-глоссарий».")
-            g.auto && !llm -> tr("Пополнение работает только с ИИ-переводчиками (Gemini, Claude, OpenAI-совместимые). С выбранным переводчиком глоссарий только используется.")
-            g.auto -> trf("Добавлено автоматически: %s. Такие записи помечены [авто] в редакторе — проверьте их.", g.autoCount)
-            else -> ""
-        }
-        autoGlossHint.text = hint
-        autoGlossHint.visibility = if (hint.isEmpty()) View.GONE else View.VISIBLE
-    }
-
-    private fun setGlossaryAuto(on: Boolean) {
-        val g = currentGlossary()
-        if (g == null || s.glossary.startsWith("universal_")) return refreshAutoGlossary()
-        g.auto = on
-        GlossaryStore.save(this, s.glossary, g)
-        refreshAutoGlossary()
-    }
-
-    /** Новый пустой глоссарий, который пополняется сам; сразу выбирается для текущего тайтла. */
-    private fun createAutoGlossary() {
-        val title = TitleStore.load(this, s.activeTitle)
-        askName(tr("Новый авто-глоссарий"), title?.name ?: "") { name ->
-            val file = GlossaryStore.fileNameFor(this, name)
-            GlossaryStore.save(this, file, Glossary(name, s.sourceLang, emptyList(), auto = true, targetLang = s.targetLang))
-            s.glossary = file
-            title?.let { it.glossary = file; TitleStore.save(this, it) }
-            refreshGlossary()
-            toast(if (Translators.create(s).usesLlm) tr("Авто-глоссарий создан: новые имена и термины будут добавляться при переводе.")
-                  else tr("Авто-глоссарий создан. Чтобы он пополнялся, выберите ИИ-переводчик (Gemini, Claude или OpenAI-совместимый)."))
-        }
-    }
-
-    private fun refreshGlossary() {
-        // глоссарий активного тайтла
-        TitleStore.load(this, s.activeTitle)?.let { t ->
-            if (t.glossary != s.glossary) s.glossary = t.glossary
-            titlePicker.setValue(trf("%s · %s реплик в памяти", t.name, t.history.size))
-        } ?: run {
-            if (s.activeTitle.isNotBlank()) s.activeTitle = ""
-            titlePicker.setValue(tr("Без тайтла — контекст только до выхода"))
-        }
-        val g = s.glossary.takeIf { it.isNotBlank() }?.let { GlossaryStore.load(this, it) }
-        if (g == null && s.glossary.isNotBlank()) s.glossary = ""
-        glossPicker.setValue(g?.let {
-            trf("%s · %s зап.", GlossaryStore.title(s.glossary, it), it.entries.size) + if (it.auto) tr(" · авто") else ""
-        } ?: tr("Без глоссария"))
-        refreshAutoGlossary()
-    }
-
-    private fun pickGlossary() {
-        val files = GlossaryStore.list(this)
-        val names = listOf(tr("Без глоссария")) + files.map { f -> GlossaryStore.load(this, f)?.let { GlossaryStore.title(f, it) } ?: f }
-        val cur = files.indexOf(s.glossary) + 1
-        AlertDialog.Builder(this).setTitle(tr("Глоссарий"))
-            .setSingleChoiceItems(names.toTypedArray(), cur) { d, which ->
-                s.glossary = if (which == 0) "" else files[which - 1]
-                // глоссарий запоминается за активным тайтлом
-                TitleStore.load(this, s.activeTitle)?.let { t -> t.glossary = s.glossary; TitleStore.save(this, t) }
-                refreshGlossary()
-                d.dismiss()
-            }.show()
-    }
-
-    private fun pickTitle() {
-        val titles = TitleStore.list(this)
-        val names = listOf(tr("Без тайтла")) + titles.map { trf("%s · %s реплик", it.name, it.lines) }
-        val cur = titles.indexOfFirst { it.id == s.activeTitle } + 1
-        AlertDialog.Builder(this).setTitle(tr("Тайтл"))
-            .setSingleChoiceItems(names.toTypedArray(), cur) { d, which ->
-                d.dismiss()     // сначала закрыть: смена тайтла может пересобрать экран
-                selectTitle(if (which == 0) "" else titles[which - 1].id)
-            }
-            .setPositiveButton(tr("Новый")) { _, _ -> createTitle() }
-            .show()
-    }
-
-    /** Сменить тайтл: уходящий запоминает свою область, режим и языки, выбранный — восстанавливает свои. */
-    private fun selectTitle(id: String) {
-        val old = s.activeTitle
-        if (old.isNotBlank() && old != id) TitleProfile.remember(this, old, s)
-        s.activeTitle = id
-        val t = TitleStore.load(this, id)
-        t?.let { s.glossary = it.glossary }
-        val changed = t?.profile?.let { TitleProfile.apply(it, s) } ?: false
-        notifyContextChanged()
-        if (changed) {
-            // область, режим и языки показаны в разных местах экрана — проще собрать его заново
-            recreate()
-        } else {
-            refreshGlossary()
-        }
-    }
-
-    private fun askName(title: String, initial: String, onOk: (String) -> Unit) {
-        val f = Field(this, "", initial, tr("Например: мой любимый тайтл"))
-        val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(f) }
-        AlertDialog.Builder(this).setTitle(title).setView(box)
-            .setPositiveButton(tr("Сохранить")) { _, _ ->
-                val name = f.edit.text.toString().trim()
-                if (name.isEmpty()) toast(tr("Введите название тайтла")) else onOk(name)
-            }
-            .setNegativeButton(tr("Отмена"), null)
-            .show()
-    }
-
-    private fun createTitle() {
-        askName(tr("Новый тайтл"), "") { name ->
-            val glossary = GlossaryStore.universalFor(this, s.sourceLang) ?: ""
-            val t = TitleStore.create(this, name, glossary)
-            selectTitle(t.id)
-            toast(trf("Тайтл «%s» создан. Контекст будет сохраняться в памяти телефона", name))
-        }
-    }
-
-    private fun titleActions() {
-        val t = TitleStore.load(this, s.activeTitle)
-        if (t == null) {
-            AlertDialog.Builder(this).setTitle(tr("Тайтл"))
-                .setMessage(tr("Сейчас тайтл не выбран: контекст хранится только до выхода из переводчика. Создайте тайтл, чтобы контекст и глоссарий сохранялись для каждой манхвы."))
-                .setPositiveButton(tr("Новый")) { _, _ -> createTitle() }
-                .setNeutralButton(tr("Очистить контекст")) { _, _ -> resetSession() }
-                .setNegativeButton(tr("Отмена"), null)
-                .show()
-            return
-        }
-        val actions = arrayOf(tr("Переименовать"), tr("Очистить контекст"), tr("Удалить тайтл"))
-        AlertDialog.Builder(this).setTitle(t.name)
-            .setItems(actions) { _, which ->
-                when (which) {
-                    0 -> askName(tr("Переименовать"), t.name) { name ->
-                        t.name = name
-                        TitleStore.save(this, t)
-                        refreshGlossary()
-                    }
-                    1 -> {
-                        TitleStore.clearContext(this, t.id)
-                        notifyContextChanged()
-                        refreshGlossary()
-                        toast(tr("Контекст тайтла очищен"))
-                    }
-                    2 -> AlertDialog.Builder(this).setTitle(tr("Удалить тайтл?"))
-                        .setMessage(tr("Сохранённые реплики и кэш переводов этого тайтла будут удалены. Глоссарий останется."))
-                        .setPositiveButton(tr("Удалить")) { _, _ ->
-                            TitleStore.delete(this, t.id)
-                            selectTitle("")
-                        }
-                        .setNegativeButton(tr("Отмена"), null)
-                        .show()
-                }
-            }.show()
-    }
-
     /** Сообщить переводчику, что контекст поменялся (он перечитает его из памяти). */
     private fun notifyContextChanged() {
         testPipeline?.reset()
         if (OverlayService.running) {
             startService(Intent(this, OverlayService::class.java).setAction(OverlayService.ACTION_RESET))
         }
-    }
-
-    private fun openGlossary(file: String?) {
-        val i = Intent(this, GlossaryActivity::class.java)
-        if (file != null) i.putExtra(GlossaryActivity.EXTRA_FILE, file)
-        startActivity(i)
     }
 
     // ---------------------------------------------------------------- тонкая настройка
@@ -1007,160 +805,10 @@ class MainActivity : Activity() {
                 main.postDelayed({ updateRunning(); moveTaskToBack(true) }, 400)
             }
             REQ_PICK -> data?.data?.let { translateImage(it) }
-            REQ_SYNC_EXPORT -> if (resultCode == RESULT_OK) data?.data?.let { exportSyncFile(it) }
-            REQ_SYNC_IMPORT -> if (resultCode == RESULT_OK) data?.data?.let { importSyncFile(it) }
+            REQ_SYNC_EXPORT -> if (resultCode == RESULT_OK) data?.data?.let { syncUi.exportFile(it) }
+            REQ_SYNC_IMPORT -> if (resultCode == RESULT_OK) data?.data?.let { syncUi.importFile(it) }
         }
     }
-
-    // ---------------------------------------------------------------- синхронизация с ПК
-    private fun openSyncMenu() {
-        val actions = arrayOf(
-            tr("Сканировать QR-код (Wi-Fi)"),
-            tr("Ввести адрес и код вручную (Wi-Fi)"),
-            tr("Экспорт в файл (.atlate.json)"),
-            tr("Импорт из файла (.atlate.json)"),
-        )
-        AlertDialog.Builder(this)
-            .setTitle(tr("Синхронизация с ПК"))
-            .setItems(actions) { _, which ->
-                when (which) {
-                    0 -> scanSyncQr()
-                    1 -> askManualSync()
-                    2 -> {
-                        val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
-                            .addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType("application/json")
-                            .putExtra(Intent.EXTRA_TITLE, "atlate-sync.atlate.json")
-                        startActivityForResult(i, REQ_SYNC_EXPORT)
-                    }
-                    3 -> {
-                        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
-                            .addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType("*/*")
-                        startActivityForResult(i, REQ_SYNC_IMPORT)
-                    }
-                }
-            }
-            .setNegativeButton(tr("Отмена"), null)
-            .show()
-    }
-
-    private fun scanSyncQr() {
-        val opts = GmsBarcodeScannerOptions.Builder()
-            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-            .enableAutoZoom()
-            .build()
-        GmsBarcodeScanning.getClient(this, opts).startScan()
-            .addOnSuccessListener { barcode ->
-                val raw = barcode.rawValue.orEmpty()
-                val ep = try {
-                    Sync.parseSyncUri(raw)
-                } catch (_: Exception) {
-                    toast(tr("Это не QR-код синхронизации ATlate"))
-                    return@addOnSuccessListener
-                }
-                runWifiSync(ep.host, ep.port, token = ep.token, pin = "")
-            }
-            .addOnFailureListener {
-                toast(tr("Сканер QR недоступен — выберите «Ввести адрес и код вручную»"))
-            }
-    }
-
-    private fun askManualSync() {
-        val box = ui.vertical().apply { setPadding(dp(20), dp(12), dp(20), dp(4)) }
-        var addr = ""
-        var pin = ""
-        box.addView(Field(this, tr("Адрес ПК (IP:порт)"), "", "192.168.1.10:54321") { addr = it.trim() })
-        box.addView(Field(this, tr("Код синхронизации"), "", "123456") { pin = it.trim() }, lp().margins(this, top = 10))
-        AlertDialog.Builder(this)
-            .setTitle(tr("Синхронизация по Wi-Fi"))
-            .setView(box)
-            .setPositiveButton(tr("Синхронизировать")) { _, _ ->
-                val parts = addr.removePrefix("http://").removePrefix("atlate-sync://").split(":")
-                val host = parts.getOrNull(0)?.trim().orEmpty()
-                val port = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0
-                if (host.isEmpty() || port <= 0 || pin.isEmpty()) {
-                    toast(tr("Укажите адрес в виде IP:порт и 6-значный код с экрана ПК"))
-                    return@setPositiveButton
-                }
-                runWifiSync(host, port, token = "", pin = pin)
-            }
-            .setNegativeButton(tr("Отмена"), null)
-            .show()
-    }
-
-    private fun runWifiSync(host: String, port: Int, token: String, pin: String) {
-        val progress = Dialogs.progress(this, tr("Синхронизирую с ПК…"))
-        thread(isDaemon = true, name = "atlate-sync") {
-            val result = try {
-                Result.success(Sync.syncOverWifi(this, host, port, token = token, pin = pin))
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-            main.post {
-                if (isFinishing || isDestroyed) return@post
-                if (progress.isShowing) progress.dismiss()
-                result.onSuccess { stats ->
-                    refreshGlossary()
-                    notifyContextChanged()
-                    toast(formatSyncStats(stats))
-                }.onFailure { e ->
-                    toast(e.message ?: tr("Не удалось подключиться к ПК. Проверьте, что оба устройства в одной сети Wi-Fi."))
-                }
-            }
-        }
-    }
-
-    private fun exportSyncFile(uri: Uri) {
-        thread(isDaemon = true, name = "atlate-sync-exp") {
-            val ok = try {
-                val bundle = Sync.exportBundle(this)
-                contentResolver.openOutputStream(uri)?.use { it.write(bundle.toString(2).toByteArray(Charsets.UTF_8)) }
-                bundle
-            } catch (_: Exception) {
-                null
-            }
-            main.post {
-                if (isFinishing || isDestroyed) return@post
-                if (ok != null) {
-                    toast(trf("Сохранено: %s глоссариев, %s слов, %s тайтлов",
-                        ok.getJSONObject("glossaries").length(),
-                        ok.getJSONArray("vocabulary").length(),
-                        ok.getJSONArray("titles").length()))
-                } else {
-                    toast(tr("Не удалось сохранить файл синхронизации"))
-                }
-            }
-        }
-    }
-
-    private fun importSyncFile(uri: Uri) {
-        thread(isDaemon = true, name = "atlate-sync-imp") {
-            val result = try {
-                val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    ?: throw IllegalStateException("empty")
-                val (_, stats) = Sync.applyBundle(this, org.json.JSONObject(text))
-                Result.success(stats)
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-            main.post {
-                if (isFinishing || isDestroyed) return@post
-                result.onSuccess { stats ->
-                    refreshGlossary()
-                    notifyContextChanged()
-                    toast(formatSyncStats(stats))
-                }.onFailure {
-                    toast(tr("Не удалось загрузить файл синхронизации"))
-                }
-            }
-        }
-    }
-
-    private fun formatSyncStats(stats: Sync.SyncStats): String =
-        if (stats.totalAdded == 0) tr("Синхронизировано: новых записей не было, ваши данные переданы.")
-        else trf("Синхронизировано: +%s глоссариев, +%s терминов, +%s слов, +%s тайтлов",
-            stats.glossariesAdded, stats.glossaryEntriesAdded, stats.vocabAdded, stats.titlesAdded)
 
     // ================================================================ проверка на картинке
     private fun pickImage() {
@@ -1229,7 +877,7 @@ class MainActivity : Activity() {
     private fun resetSession() {
         if (s.activeTitle.isNotBlank()) TitleStore.clearContext(this, s.activeTitle)
         notifyContextChanged()
-        refreshGlossary()
+        titlesUi.refresh()
         toast(tr("Контекст и кэш очищены — можно читать новый тайтл"))
     }
 

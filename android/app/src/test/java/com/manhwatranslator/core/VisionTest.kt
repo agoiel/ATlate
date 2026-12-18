@@ -146,4 +146,29 @@ class VisionTest {
         assertEquals(Vision.CONTEXT, Vision.effectiveMode(Vision.CONTEXT, usesLlm = true, live = false, visionInLive = false))
         assertEquals(Vision.OFF, Vision.effectiveMode(Vision.FULL, usesLlm = false, live = false, visionInLive = true))
     }
+
+    @Test
+    fun snapToBubbleTightensLooseBoxAndAvoidsWhitePageLeak() {
+        val w = 400
+        val h = 300
+        val darkBg = 0xFF282828.toInt()
+        val bubbleWhite = 0xFFFAFAFA.toInt()
+        val textBlack = 0xFF141414.toInt()
+
+        val px = IntArray(w * h) { darkBg }
+        for (y in 80 until 200) for (x in 100 until 260) px[y * w + x] = bubbleWhite
+        for (y in 125 until 145) for (x in 130 until 220) px[y * w + x] = textBlack
+        val img = PixelImage(w, h, px)
+
+        val loose = Box(85f, 70f, 190f, 145f)
+        val snapped = Vision.snapToBubble(img, loose, bubbleWhite)
+        assertTrue("snapped=$snapped", snapped.x in 98f..110f && snapped.y in 78f..90f)
+        assertTrue("snapped=$snapped", snapped.x2 in 250f..262f && snapped.y2 in 190f..202f)
+
+        // На открытом белом листе без контура рамка не должна «утекать»
+        val openPx = IntArray(w * h) { 0xFFFFFFFF.toInt() }
+        for (y in 120 until 140) for (x in 140 until 240) openPx[y * w + x] = textBlack
+        val kept = Vision.snapToBubble(PixelImage(w, h, openPx), loose, 0xFFFFFFFF.toInt())
+        assertEquals(loose, kept)
+    }
 }

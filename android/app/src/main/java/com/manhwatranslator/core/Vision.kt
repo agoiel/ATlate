@@ -8,6 +8,7 @@ import android.graphics.RectF
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -343,6 +344,136 @@ object Vision {
         return kind to color
     }
 
+    /**
+     * Подтянуть приблизительную рамку Full Vision к реальному контуру облака по пикселям
+     * (ограниченный flood-fill по цвету фона облака). При утечке на белый фон страницы или
+     * сильном расхождении площади/IoU безопасно возвращает исходный [box].
+     */
+    fun snapToBubble(img: PixelImage?, box: Box, bgColor: Int, tol: Int = 75): Box {
+        if (img == null || img.width <= 0 || img.height <= 0 || box.w < 16f || box.h < 16f) return box
+        val padX = min(80, max(16, (box.w * 0.4f).toInt()))
+        val padY = min(80, max(16, (box.h * 0.4f).toInt()))
+        val wx1 = max(0, box.x.toInt() - padX)
+        val wy1 = max(0, box.y.toInt() - padY)
+        val wx2 = min(img.width, box.x2.toInt() + padX)
+        val wy2 = min(img.height, box.y2.toInt() + padY)
+        val ww = wx2 - wx1
+        val wh = wy2 - wy1
+        if (ww < 8 || wh < 8) return box
+
+        val step = max(1, max(ww, wh) / 160)
+        val gw = (ww + step - 1) / step
+        val gh = (wh + step - 1) / step
+        if (gw < 4 || gh < 4) return box
+
+        val br = (bgColor shr 16) and 0xFF
+        val bg = (bgColor shr 8) and 0xFF
+        val bb = bgColor and 0xFF
+        val mask = BooleanArray(gw * gh)
+        for (gy in 0 until gh) {
+            val py = wy1 + gy * step
+            val row = gy * gw
+            for (gx in 0 until gw) {
+                val px = img.at(wx1 + gx * step, py)
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                mask[row + gx] = abs(r - br) + abs(g - bg) + abs(b - bb) <= tol
+            }
+        }
+
+        val bx1 = ((box.x - wx1) / step).toInt().coerceIn(0, gw - 1)
+        val by1 = ((box.y - wy1) / step).toInt().coerceIn(0, gh - 1)
+        val bx2 = ((box.x2 - wx1 + step - 1) / step).toInt().coerceIn(bx1 + 1, gw)
+        val by2 = ((box.y2 - wy1 + step - 1) / step).toInt().coerceIn(by1 + 1, gh)
+        val boxCells = (bx2 - bx1) * (by2 - by1)
+        var boxBg = 0
+        for (gy in by1 until by2) {
+            val row = gy * gw
+            for (gx in bx1 until bx2) if (mask[row + gx]) boxBg++
+        }
+        if (boxCells <= 0 || boxBg < max(4, (boxCells * 0.15f).toInt())) return box
+
+        val visited = BooleanArray(gw * gh)
+        val qx = IntArray(gw * gh)
+        val qy = IntArray(gw * gh)
+        var bestInBox = -1
+        var bestMinX = 0
+        var bestMinY = 0
+        var bestMaxX = 0
+        var bestMaxY = 0
+        var bestTouches = 4
+
+        for (sy in by1 until by2) {
+            for (sx in bx1 until bx2) {
+                val sIdx = sy * gw + sx
+                if (visited[sIdx] || !mask[sIdx]) continue
+                var head = 0
+                var tail = 0
+                visited[sIdx] = true
+                qx[tail] = sx; qy[tail] = sy; tail++
+                var inBox = 0
+                var minX = sx; var maxX = sx
+                var minY = sy; var maxY = sy
+                var tTop = false; var tBot = false; var tLeft = false; var tRight = false
+                while (head < tail) {
+                    val cx = qx[head]; val cy = qy[head]; head++
+                    if (cx in bx1 until bx2 && cy in by1 until by2) inBox++
+                    if (cx < minX) minX = cx
+                    if (cx > maxX) maxX = cx
+                    if (cy < minY) minY = cy
+                    if (cy > maxY) maxY = cy
+                    if (cy == 0) tTop = true
+                    if (cy == gh - 1) tBot = true
+                    if (cx == 0) tLeft = true
+                    if (cx == gw - 1) tRight = true
+                    if (cy > 0) {
+                        val ni = (cy - 1) * gw + cx
+                        if (!visited[ni] && mask[ni]) { visited[ni] = true; qx[tail] = cx; qy[tail] = cy - 1; tail++ }
+                    }
+                    if (cy + 1 < gh) {
+                        val ni = (cy + 1) * gw + cx
+                        if (!visited[ni] && mask[ni]) { visited[ni] = true; qx[tail] = cx; qy[tail] = cy + 1; tail++ }
+                    }
+                    if (cx > 0) {
+                        val ni = cy * gw + (cx - 1)
+                        if (!visited[ni] && mask[ni]) { visited[ni] = true; qx[tail] = cx - 1; qy[tail] = cy; tail++ }
+                    }
+                    if (cx + 1 < gw) {
+                        val ni = cy * gw + (cx + 1)
+                        if (!visited[ni] && mask[ni]) { visited[ni] = true; qx[tail] = cx + 1; qy[tail] = cy; tail++ }
+                    }
+                }
+                val touches = (if (tTop) 1 else 0) + (if (tBot) 1 else 0) + (if (tLeft) 1 else 0) + (if (tRight) 1 else 0)
+                if (inBox > bestInBox) {
+                    bestInBox = inBox
+                    bestMinX = minX; bestMinY = minY
+                    bestMaxX = maxX; bestMaxY = maxY
+                    bestTouches = touches
+                }
+            }
+        }
+        if (bestInBox <= 0 || bestTouches >= 3) return box
+
+        var sx1 = (wx1 + bestMinX * step).toFloat()
+        var sy1 = (wy1 + bestMinY * step).toFloat()
+        val sx2 = min(wx2, wx1 + (bestMaxX + 1) * step).toFloat()
+        val sy2 = min(wy2, wy1 + (bestMaxY + 1) * step).toFloat()
+        var sw = sx2 - sx1
+        var sh = sy2 - sy1
+        val inset = min(4f, min(sw, sh) * 0.04f)
+        if (sw > inset * 2f + 6f && sh > inset * 2f + 6f) {
+            sx1 += inset; sy1 += inset
+            sw -= inset * 2f; sh -= inset * 2f
+        }
+        val snapped = Box(sx1, sy1, sw, sh)
+        val origArea = box.w * box.h
+        val snapArea = snapped.w * snapped.h
+        if (snapArea < origArea * 0.35f || snapArea > origArea * 1.85f) return box
+        if (iou(box, snapped) < 0.35f) return box
+        return snapped
+    }
+
     /** Преобразовать элементы Full Vision (координаты 0..1000) в список Bubble. */
     fun parseBoxes(
         items: List<VisionItem>,
@@ -374,8 +505,11 @@ object Vision {
             val bw = (xmax - xmin) * width / 1000f
             val bh = (ymax - ymin) * height / 1000f
             if (bw < 6f || bh < 6f) continue
-            val box = Box(x, y, bw, bh)
+            var box = Box(x, y, bw, bh)
             val (sampledKind, bg) = sampleBg(img, box, it.sfx)
+            if (!screen && !it.sfx && (sampledKind == "bubble" || sampledKind == "box") && img != null) {
+                box = snapToBubble(img, box, bg)
+            }
             val text = it.orig.ifBlank { it.tr }
             val line = TextLine(box, text)
             val b = Bubble(box, listOf(line), text)
