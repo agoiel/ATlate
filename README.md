@@ -21,6 +21,18 @@ in any reader app or website, nothing to save or upload.
   Tilted text gets a tilted translation; captions, boxes and sound effects are handled too.
 - **Studio** (Windows) — translate a whole chapter: it finds the text on every page, erases it
   (cleaning) and typesets the translation into the bubbles. Everything can be fixed by hand, then exported.
+- **AI Vision mode** (Windows, Studio and Android) — optional visual context for Gemini, Claude and
+  OpenAI-compatible models. **Image context** overlays bubble numbers (`[1]`, `[2]`…) on a resized page so the
+  AI sees characters, gender and tone and fixes OCR mistakes. **Full Vision** skips OCR altogether and lets
+  the AI detect bubbles and SFX directly, automatically slicing long webtoon strips.
+- **Optional manga OCR on ONNX** (Windows) — local models running on the bundled `onnxruntime` without
+  PyTorch: `manga-ocr` (~141 MB) for vertical Japanese and furigana, plus `PP-OCRv5` for Korean (~14 MB),
+  Chinese (~85 MB) and Latin (~8 MB). Downloaded on demand with SHA-256 verification; other languages
+  fall back to Windows OCR automatically.
+- **PC ↔ Android sync** — sync custom glossaries, word list and title profiles over local Wi-Fi via QR code
+  (temporary local server with a one-time token; Android scans through Google Play services without
+  requesting camera permission) or via a single `.atlate.json` file. Merges without deleting and never
+  transfers API keys.
 - **Words on screen & word list** — rest the mouse (or hold a finger) on an unfamiliar word: the original
   shows up with **Copy** and **Add to word list**. The list keeps the word, its translation, your note and the
   phrase it came from; export it to CSV for Anki.
@@ -28,7 +40,7 @@ in any reader app or website, nothing to save or upload.
   clipboard, ready to paste into the game chat. Speech is recognized offline (Whisper).
 - **Translators** — free Google, Yandex, DuckDuckGo and Lingva; DeepL, Microsoft and Papago with a key;
   AI translators Gemini, Claude and any OpenAI-compatible server (including local models); an offline
-  translator on Android. Glossaries and per-series context keep names and terms consistent.
+  translator on Android. Glossaries, auto-glossary and per-series context keep names and terms consistent.
 - **Source languages:** Korean, Japanese, Chinese (simplified and traditional), English, German, Spanish,
   Portuguese, Indonesian, Filipino and any other Latin-script language. **18 target languages.**
   Interface in English and Russian.
@@ -43,8 +55,8 @@ in any reader app or website, nothing to save or upload.
 
 **Install.** Download from [Releases](https://github.com/agoiel/ATlate/releases/latest):
 `ATlate.apk` for Android 8.0+ (needs Google Play services) or `ATlate-windows.zip` for Windows 10/11 —
-unzip and run `ATlate.exe`, no Python needed. The builds are not signed, so Windows SmartScreen and
-Play Protect may warn about an unknown app: choose “More info → Run anyway” / “Install anyway”.
+unzip and run `ATlate.exe`, no Python needed. The builds are not signed with a paid certificate, so Windows
+SmartScreen and Play Protect may warn about an unknown app: choose “More info → Run anyway” / “Install anyway”.
 
 **Feedback:** arcgobabuiss@gmail.com — also in the app (Feedback card). **License:** [GPL-3.0](LICENSE).
 
@@ -60,14 +72,15 @@ Play Protect may warn about an unknown app: choose “More info → Run anyway�
   странице, переведёт его, сотрёт оригинал (клин) и впишет перевод в облака (тайп).
   Всё можно поправить вручную, а готовые страницы выгрузить. Пока только на **Windows**.
 
-Обе части используют общие переводчики, глоссарии и контекст тайтлов.
+Обе части используют общие переводчики, глоссарии, контекст тайтлов и Vision-режим;
+глоссарии, словарик и профили тайтлов синхронизируются между Windows и Android.
 
 ## Возможности
 
 ### Экранный переводчик
 
 - **Перевод поверх облаков** — текст заменяется прямо на странице, не нужно переключаться между окнами.
-- **Умное распознавание облаков** — строки собираются в реплики, соседние облака не склеиваются, звуки и надписи на фоне можно пропускать.
+- **Умное распознавание облаков** — строки собираются в реплики, соседние облака не склеиваются, звуки и надписи на фоне можно пропускать. На Windows кроме встроенного OCR доступен опциональный спец-OCR для манги на ONNX (`manga-ocr` и `PP-OCRv5`).
 - **Текст на сложных фонах** — несколько проходов распознавания находят светлый текст на тёмном фоне, цветные надписи и текст поверх рисунка. Проходы идут одновременно, поэтому тщательные режимы почти не медленнее.
 - **Наклонный текст** — если оригинал стоит под углом, перевод встаёт под тем же углом и на то же место. Работает и для манхвы, и в режиме «Текст на экране»; отключается в настройках.
 - **Скриншот и Live** — перевод по нажатию или автоматически, когда страница остановилась после прокрутки.
@@ -81,7 +94,7 @@ Play Protect may warn about an unknown app: choose “More info → Run anyway�
 
 ### Студия (Windows)
 
-- **Глава целиком** — папка с картинками, архив `.zip`/`.cbz` или отдельные страницы. Длинные вебтун-ленты тоже подходят.
+- **Глава целиком** — папка с картинками, архив `.zip`/`.cbz` или отдельные страницы. Длинные вебтун-ленты тоже подходят (включая автонарезку на сегменты в режиме «Полный Vision»).
 - **Клин** — текст в облаках и на плашках закрашивается цветом фона, надписи поверх рисунка закрываются соседним фоном.
 - **Тайп** — перевод вписывается в форму облака, размер шрифта подбирается сам. Можно выбрать свой шрифт, ЗАГЛАВНЫЕ буквы, цвет и обводку.
 - **Наклонный текст** — если оригинал стоит под углом (крики, звуки, косые надписи), перевод встаёт под тем же углом и на то же место. Угол определяется сам, его можно поправить у любого блока или отключить в оформлении.
@@ -101,6 +114,13 @@ Play Protect may warn about an unknown app: choose “More info → Run anyway�
 ### Общее
 
 - **Десять переводчиков на выбор** — бесплатные Google, Яндекс, DuckDuckGo и Lingva, а также DeepL, Microsoft, Papago и ИИ: Gemini, Claude и OpenAI-совместимые.
+- **Визуальный контекст (Vision) для ИИ** (ПК, Студия и Android) — дополнительная настройка для Gemini, Claude и OpenAI-совместимых моделей:
+  - *Контекст по картинке* — поверх уменьшенной копии страницы ставятся номера облаков `[1]`, `[2]`… ИИ видит персонажей, их пол и интонацию, сам поправляет ошибки OCR, а плашки ложатся ровно по рамкам. Если OpenAI-совместимая модель не поддерживает картинки, программа сама откатится на текстовый перевод.
+  - *Полный Vision (без OCR)* — ИИ сам находит облака и звуки (SFX) прямо на странице (лучше всего рамки находят Gemini и Qwen-VL), а длинные вебтун-ленты автоматически режутся на сегменты.
+- **Спец-OCR для манги на ONNX** (Windows) — в «Тонкой настройке → Движок OCR» можно включить локальные модели поверх встроенного `onnxruntime` без установки PyTorch и без увеличения размера дистрибутива. Нужные языки скачиваются по кнопке с проверкой SHA-256: `manga-ocr` (~141 МБ) для вертикального японского и фуриганы, `PP-OCRv5` для корейского (~14 МБ), китайского (~85 МБ) и латиницы (~8 МБ). Для нескачанных языков автоматически используется встроенный Windows OCR.
+- **Синхронизация ПК ↔ Android** — в карточке тайтла и глоссария можно синхронизировать пользовательские глоссарии, словарик и профили тайтлов (без API-ключей и без потери локальных настроек). Доступно два способа:
+  - *По локальному Wi-Fi через QR-код* — ПК запускает временный локальный сервер с одноразовым токеном и показывает QR-код (плюс короткий адрес и 6-значный код для ручного ввода). На Android сканирование работает через сервисы Google Play без запроса разрешения на камеру.
+  - *Через файл `.atlate.json`* — экспорт и импорт одним файлом (удобно передавать через Telegram или USB). При синхронизации и импорте данные объединяются на обоих устройствах без удаления.
 - **Офлайн-перевод** (Android) — переводчик «Офлайн» переводит прямо на телефоне, без интернета; языки скачиваются один раз, около 30 МБ каждый.
 - **Авто-глоссарий** — с ИИ-переводчиками (Gemini, Claude, OpenAI-совместимые) глоссарий может пополняться сам: новые имена и термины добавляются из переводов, повторы и случайные фразы отсеиваются. Добавленное помечено «авто» в редакторе.
 - **Глоссарий для каждого тайтла** — имена, звания и термины переводятся одинаково от главы к главе. Есть готовые универсальные глоссарии для корейского и английского.
@@ -121,7 +141,7 @@ Play Protect may warn about an unknown app: choose “More info → Run anyway�
 2. Откройте файл на телефоне и разрешите установку из этого источника.
 
 Если Play Защита предупредит о неизвестном приложении, нажмите «Подробнее» → «Всё равно установить».
-Новые версии устанавливаются поверх старых, данные сохраняются.
+Новые версии устанавливаются поверх старых, данные сохраняются (при обновлении с `0.7.0` и ниже на `0.7.1+` нужно один раз удалить старую версию из-за смены ключа подписи).
 
 ### Windows
 
@@ -150,7 +170,7 @@ Play Protect may warn about an unknown app: choose “More info → Run anyway�
 |---|---|
 | Нажатие на «Аа» | Перевести область чтения. В первый раз её нужно выделить пальцем |
 | Нажатие на «✕» | Убрать перевод |
-| Долгое нажатие | Выделить новую область |
+| Долгое нажатие | Меню: новая зона, режим, остановка |
 | Перетаскивание | Переместить кнопку |
 
 Чтобы проверить работу без читалки, нажмите **«Проверить на картинке»** или поделитесь
@@ -194,11 +214,12 @@ Play Protect may warn about an unknown app: choose “More info → Run anyway�
 | [DeepL](https://www.deepl.com/pro-api) | Да | 500 тыс. символов в месяц | Хорошее |
 | [Microsoft](https://portal.azure.com) | Да | 2 млн символов в месяц | Среднее |
 | [Papago](https://www.ncloud.com/product/aiService/papagoTranslation) | Да | Нет | Лучшее для корейского |
-| [Gemini](https://aistudio.google.com/apikey) | Да | Есть бесплатный лимит | Высокое, ИИ |
-| [Claude](https://platform.claude.com) | Да | Нет | Высокое, ИИ |
-| OpenAI-совместимые | Обычно да | Зависит от сервиса | Высокое, ИИ |
+| [Gemini](https://aistudio.google.com/apikey) | Да | Есть бесплатный лимит | Высокое, ИИ + Vision |
+| [Claude](https://platform.claude.com) | Да | Нет | Высокое, ИИ + Vision |
+| OpenAI-совместимые | Обычно да | Зависит от сервиса | Высокое, ИИ + Vision |
 
 Одна глава — это примерно 2–4 тысячи символов. Ключ вводится в настройках выбранного переводчика.
+Для Gemini, Claude и OpenAI-совместимых моделей в настройках доступен режим **«Визуальный контекст (Vision)»**.
 
 Google, Яндекс без ключа и DuckDuckGo работают через неофициальные способы и могут
 временно перестать отвечать — тогда выберите другой переводчик. Если Google ограничивает
@@ -215,9 +236,10 @@ Google, Яндекс без ключа и DuckDuckGo работают через
 ```
 
 Слева — оригинал, справа — перевод. После `|` можно добавить заметку: кто это, пол, как
-обращаться. Заметки учитывают ИИ-переводчики (Gemini и OpenAI-совместимые).
+обращаться. Заметки учитывают ИИ-переводчики (Gemini, Claude и OpenAI-совместимые).
 
-Формат глоссариев одинаковый на Android и Windows.
+Формат глоссариев одинаковый на Android и Windows — их можно переносить между устройствами
+через встроенную синхронизацию по Wi-Fi (QR-код) или через файл `.atlate.json`.
 
 ## Частые вопросы
 
@@ -225,9 +247,10 @@ Google, Яндекс без ключа и DuckDuckGo работают через
 Это требование системы. Разрешение действует до остановки переводчика или блокировки экрана.
 
 **Работает ли без интернета?**
-Распознавание текста (и речи в «Голосе в чат») работает на устройстве. Перевод выполняется
-онлайн-сервисами; без интернета переводит только переводчик «Офлайн» на Android — его языки
-скачиваются один раз. На Android модели распознавания текста скачиваются при первом использовании.
+Распознавание текста (включая локальные ONNX-модели на Windows) и речи в «Голосе в чат» работает
+на устройстве. Перевод выполняется онлайн-сервисами; без интернета переводит только переводчик
+«Офлайн» на Android — его языки скачиваются один раз. На Android модели распознавания текста
+скачиваются при первом использовании, на Windows модели ONNX OCR и Whisper скачиваются один раз по кнопке.
 
 **Не работает на моём Huawei или Honor.**
 Для распознавания на Android нужны сервисы Google Play. На телефонах без них оно недоступно.
@@ -236,7 +259,7 @@ Google, Яндекс без ключа и DuckDuckGo работают через
 В тонкой настройке выберите режим распознавания «Тщательный» или «Максимальный». Страница
 проверяется в нескольких вариантах — с инверсией, выровненным фоном и цветовым контрастом, —
 поэтому находится и светлый текст на тёмном фоне, и цветные надписи. Каждый проход добавляет
-примерно 0,2–0,4 секунды.
+примерно 0,2–0,4 секунды. При использовании ИИ-переводчика также можно включить режим «Полный Vision».
 
 **В Студии текст поверх рисунка стёрся пятном или задел контур облака.**
 Для надписей поверх рисунка Студия дорисовывает фон по соседним пикселям — на однотонном
@@ -245,14 +268,21 @@ Google, Яндекс без ключа и DuckDuckGo работают через
 
 **Текст распознаётся с ошибками или облака склеиваются.**
 Откройте тонкую настройку и измените параметр склейки строк. На Windows также помогает
-увеличить параметр «Увеличение перед OCR».
+увеличить параметр «Увеличение перед OCR» или переключить «Движок OCR» на **«Спец-OCR для манги (ONNX)»**
+(`manga-ocr` для вертикального японского и фуриганы, `PP-OCRv5` для корейского, китайского и латиницы).
+С ИИ-переводчиками дополнительно помогает режим «Визуальный контекст (Vision)» — модель видит страницу
+и сама исправляет опечатки OCR.
 
 ## Конфиденциальность
 
-Распознанный текст отправляется только в выбранный вами сервис перевода. Скриншоты и страницы глав никуда
-не загружаются, распознавание выполняется на устройстве. Голос с микрофона («Голос в чат») тоже
-распознаётся на компьютере и никуда не отправляется — переводчику уходит только распознанный текст. Ключи API хранятся только
-на вашем устройстве.
+По умолчанию распознавание текста (и речи в «Голосе в чат») выполняется локально на устройстве:
+скриншоты и страницы глав никуда не загружаются, а в выбранный сервис перевода отправляется только
+распознанный текст. Уменьшенная копия страницы передаётся выбранному ИИ-переводчику только в том случае,
+если вы сами включили режим «Визуальный контекст (Vision)».
+
+Ключи API хранятся только на вашем устройстве. Синхронизация между ПК и Android работает напрямую
+по локальному Wi-Fi (через временный сервер с одноразовым токеном) или через файл `.atlate.json` —
+без облачных серверов и без передачи API-ключей.
 
 ## Обратная связь
 
@@ -273,13 +303,14 @@ desktop/   программа для Windows (Python)
 ```
 
 **Релизы** собираются автоматически: после публикации релиза на странице Releases
-GitHub Actions собирает APK и exe и прикрепляет их к нему.
+GitHub Actions собирает подписанный APK (ключ берётся из GitHub Secrets) и exe и прикрепляет их к нему.
 
-**Android.** Тестовый APK собирается при каждом изменении в папке `android/`. Для локальной сборки нужны JDK 17 и Android SDK:
+**Android.** Тестовый APK и unit-тесты собираются при каждом изменении в папке `android/`. Для локальной сборки нужны JDK 17 и Android SDK:
 
 ```
 cd android
-gradle assembleRelease
+gradle assembleDebug          # локальная сборка
+gradle assembleRelease        # релизная (читает android/keystore.properties или ANDROID_KEYSTORE_*)
 ```
 
 **Windows.** После первого запуска `run.bat` выполните `build.bat`, чтобы собрать
