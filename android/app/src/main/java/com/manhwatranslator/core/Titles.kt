@@ -83,14 +83,16 @@ object TitleStore {
         }
     }
 
-    fun save(ctx: Context, t: Title) = synchronized(lock) {
-        while (t.history.size > Title.MAX_HISTORY) t.history.removeFirst()
-        while (t.cache.size > Title.MAX_CACHE) t.cache.remove(t.cache.keys.first())
-        t.updated = System.currentTimeMillis()
-        val f = file(ctx, t.id)
-        val tmp = File(f.path + ".tmp")
-        tmp.writeText(t.toJson())
-        tmp.renameTo(f)
+    fun save(ctx: Context, t: Title) {
+        synchronized(lock) {
+            while (t.history.size > Title.MAX_HISTORY) t.history.removeFirst()
+            while (t.cache.size > Title.MAX_CACHE) t.cache.remove(t.cache.keys.first())
+            t.updated = System.currentTimeMillis()
+            val f = file(ctx, t.id)
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(t.toJson())
+            tmp.renameTo(f)
+        }
     }
 
     fun create(ctx: Context, name: String, glossary: String): Title {
@@ -104,11 +106,13 @@ object TitleStore {
     }
 
     /** Забыть реплики и кэш, оставив название и глоссарий. */
-    fun clearContext(ctx: Context, id: String) = synchronized(lock) {
-        val t = load(ctx, id) ?: return
-        t.history.clear()
-        t.cache.clear()
-        save(ctx, t)
+    fun clearContext(ctx: Context, id: String) {
+        synchronized(lock) {
+            val t = load(ctx, id) ?: return
+            t.history.clear()
+            t.cache.clear()
+            save(ctx, t)
+        }
     }
 }
 

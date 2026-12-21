@@ -99,20 +99,20 @@ class ScreenCapturer(
         if (released) return
         val (nw, nh, density) = screenMetrics(ctx)
         if (nw <= 0 || nh <= 0 || (nw == width && nh == height)) return
-        val oldReader: ImageReader
-        synchronized(lock) {
+        val oldReader: ImageReader = synchronized(lock) {
             if (released) return
             width = nw
             height = nh
             latest?.close()
             latest = null
-            oldReader = reader
+            val prev = reader
             val fresh = newReader(nw, nh)
             reader = fresh
             try {
                 display?.resize(nw, nh, density)
                 display?.surface = fresh.surface
             } catch (_: Exception) {}
+            prev
         }
         try { oldReader.close() } catch (_: Exception) {}
     }
