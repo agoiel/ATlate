@@ -34,7 +34,12 @@ from .glossary import BUNDLED, Glossary, GlossaryEntry, _key as glossary_key
 FORMAT = "atlate-sync"
 VERSION = 1
 _SYNC_LOCK = threading.Lock()
-_SAFE_NAME = re.compile(r"^[A-Za-z0-9._\-\u0400-\u04FF ]+\.json$")
+_WIN_BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_WIN_RESERVED = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
 
 
 @dataclass
@@ -68,10 +73,16 @@ def _safe_glossary_file(name: str) -> str:
     if not raw or "/" in raw or "\\" in raw or ".." in raw:
         return ""
     base = Path(raw).name.strip()
-    if not base.endswith(".json"):
-        base += ".json"
-    if not base or base in (".json", "..json"):
+    if base.lower().endswith(".json"):
+        stem = base[:-5]
+    else:
+        stem = base
+    stem = _WIN_BAD_CHARS.sub("_", stem).strip(" .")
+    if not stem:
         return ""
+    if stem.upper() in _WIN_RESERVED:
+        stem = f"_{stem}"
+    base = f"{stem}.json"
     if base in BUNDLED:
         return ""
     return base
@@ -478,22 +489,23 @@ def apply_bundle(remote: dict, glossary_dir: Path | None = None, vocab_path: Pat
 
         # Сохранить тайтлы (бережно сохраняя локальный Title.profile с координатами экрана!)
         t_dir.mkdir(parents=True, exist_ok=True)
-        for td in merged["titles"]:
-            tid = _safe_title_id(td["id"])
-            if not tid:
-                continue
-            p = t_dir / f"{tid}.json"
-            local_profile = {}
-            if p.exists():
-                try:
-                    existing = json.loads(p.read_text(encoding="utf-8"))
-                    if isinstance(existing.get("profile"), dict):
-                        local_profile = existing["profile"]
-                except (OSError, ValueError):
-                    pass
-            t = titles.Title.from_dict(td)
-            t.profile = local_profile
-            _atomic_write(p, json.dumps(t.to_dict(), ensure_ascii=False))
+        with titles.LOCK:
+            for td in merged["titles"]:
+                tid = _safe_title_id(td["id"])
+                if not tid:
+                    continue
+                p = t_dir / f"{tid}.json"
+                local_profile = {}
+                if p.exists():
+                    try:
+                        existing = json.loads(p.read_text(encoding="utf-8"))
+                        if isinstance(existing.get("profile"), dict):
+                            local_profile = existing["profile"]
+                    except (OSError, ValueError):
+                        pass
+                t = titles.Title.from_dict(td)
+                t.profile = local_profile
+                _atomic_write(p, json.dumps(t.to_dict(), ensure_ascii=False))
 
     return merged, stats
 

@@ -26,41 +26,59 @@ class ScreenCapturer(
     private val projection: MediaProjection,
     private val onStopped: () -> Unit,
 ) {
-    val width: Int
-    val height: Int
+    var width: Int
+        private set
+    var height: Int
+        private set
     private val thread = HandlerThread("capture").apply { start() }
     private val handler = Handler(thread.looper)
-    private val reader: ImageReader
+    private var reader: ImageReader
     private var display: VirtualDisplay? = null
     private val lock = Any()
     private var latest: Image? = null
     @Volatile private var released = false
 
-    init {
+    private fun screenMetrics(ctx: Context): Triple<Int, Int, Int> {
         val wm = ctx.getSystemService(WindowManager::class.java)
+        val w: Int
+        val h: Int
         if (Build.VERSION.SDK_INT >= 30) {
             val b = wm.maximumWindowMetrics.bounds
-            width = b.width()
-            height = b.height()
+            w = b.width()
+            h = b.height()
         } else {
             val m = DisplayMetrics()
             @Suppress("DEPRECATION")
             wm.defaultDisplay.getRealMetrics(m)
-            width = m.widthPixels
-            height = m.heightPixels
+            w = m.widthPixels
+            h = m.heightPixels
         }
         val density = ctx.resources.displayMetrics.densityDpi
+        return Triple(w, h, density)
+    }
 
-        reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
-        reader.setOnImageAvailableListener({ r ->
-            val img = try { r.acquireLatestImage() } catch (e: IllegalStateException) { null }
-            if (img != null) {
-                synchronized(lock) {
-                    latest?.close()
-                    latest = img
+    private fun newReader(w: Int, h: Int): ImageReader =
+        ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3).apply {
+            setOnImageAvailableListener({ r ->
+                val img = try { r.acquireLatestImage() } catch (e: IllegalStateException) { null }
+                if (img != null) {
+                    synchronized(lock) {
+                        if (released || r !== reader) {
+                            img.close()
+                        } else {
+                            latest?.close()
+                            latest = img
+                        }
+                    }
                 }
-            }
-        }, handler)
+            }, handler)
+        }
+
+    init {
+        val (w, h, density) = screenMetrics(ctx)
+        width = w
+        height = h
+        reader = newReader(width, height)
 
         // На Android 14+ без колбэка createVirtualDisplay падает
         projection.registerCallback(object : MediaProjection.Callback() {
@@ -74,6 +92,29 @@ class ScreenCapturer(
             "ATlate", width, height, density,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, handler,
         )
+    }
+
+    /** Перестроить захват при повороте экрана или изменении разрешения. */
+    fun resize(ctx: Context) {
+        if (released) return
+        val (nw, nh, density) = screenMetrics(ctx)
+        if (nw <= 0 || nh <= 0 || (nw == width && nh == height)) return
+        val oldReader: ImageReader
+        synchronized(lock) {
+            if (released) return
+            width = nw
+            height = nh
+            latest?.close()
+            latest = null
+            oldReader = reader
+            val fresh = newReader(nw, nh)
+            reader = fresh
+            try {
+                display?.resize(nw, nh, density)
+                display?.surface = fresh.surface
+            } catch (_: Exception) {}
+        }
+        try { oldReader.close() } catch (_: Exception) {}
     }
 
     /** Последний кадр экрана целиком или null, если кадра ещё нет. */

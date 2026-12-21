@@ -220,17 +220,46 @@ class Project:
         return self.out_dir / (src.stem + ext)
 
 
+def _safe_archive_name(raw_path: str, used: set[str]) -> str:
+    parts = [p for p in raw_path.replace("\\", "/").split("/") if p and p not in (".", "..")]
+    if not parts:
+        return ""
+    bad = '<>:"/\\|?*'
+    clean = ["".join("_" if c in bad or ord(c) < 32 else c for c in p).strip(" .") for p in parts]
+    clean = [p for p in clean if p]
+    if not clean:
+        return ""
+    if len(clean) == 1:
+        candidate = clean[0]
+    else:
+        # Сохраняем префикс подпапки, чтобы ch1/001.jpg и ch2/001.jpg не перезаписывали друг друга
+        candidate = "_".join(clean)
+    stem, suffix = Path(candidate).stem, Path(candidate).suffix
+    out = candidate
+    n = 2
+    while out.lower() in used:
+        out = f"{stem}_{n}{suffix}"
+        n += 1
+    used.add(out.lower())
+    return out
+
+
 def extract_archive(archive: Path) -> Path:
     """Распаковать главу из .zip/.cbz в папку рядом с архивом (один раз)."""
     target = archive.with_suffix("")
     if target.exists() and any(target.iterdir()):
         return target
     target.mkdir(parents=True, exist_ok=True)
+    used: set[str] = set()
     with zipfile.ZipFile(archive) as z:
         for info in z.infolist():
-            name = Path(info.filename).name
-            if info.is_dir() or Path(name).suffix.lower() not in IMAGE_EXT:
+            if info.is_dir():
                 continue
-            # картинки из вложенных папок складываем в одну, без путей из архива
-            (target / name).write_bytes(z.read(info))
+            orig_name = Path(info.filename).name
+            if Path(orig_name).suffix.lower() not in IMAGE_EXT:
+                continue
+            out_name = _safe_archive_name(info.filename, used)
+            if not out_name:
+                continue
+            (target / out_name).write_bytes(z.read(info))
     return target

@@ -283,6 +283,85 @@ def test_snap_to_bubble() -> None:
           kept == loose, f"kept={kept}")
 
 
+def test_salvage_and_openai_and_studio_retranslate() -> None:
+    # 1. Спасение закрытых объектов из оборванного JSON Full Vision
+    truncated = (
+        '```json\n'
+        '{"source_language": "ko", "items": [\n'
+        '  {"box": [10, 10, 100, 100], "orig": "안녕", "tr": "Привет", "sfx": false},\n'
+        '  {"box": [10, 200, 100, 300], "orig": "세상", "tr": "Мир", "sfx": false},\n'
+        '  {"box": [10, 400, 100, 500], "orig": "잘려'
+    )
+    items, detected, _ = parse_full_vision(truncated)
+    check("parse_full_vision: спасает закрытые объекты из оборванного JSON",
+          detected == "ko" and len(items) == 2 and items[0]["tr"] == "Привет" and items[1]["tr"] == "Мир",
+          f"detected={detected!r} items={items}")
+
+    # 2. OpenAICompatTranslator: content в виде списка частей (и пустой ответ → TranslateError)
+    class FakeResp:
+        def __init__(self, payload: dict):
+            self._payload = payload
+
+        def json(self) -> dict:
+            return self._payload
+
+    oa = OpenAICompatTranslator({"base_url": "https://api.example.com/v1", "api_key": "k", "model": "m"})
+    oa._post = lambda *a, **kw: FakeResp({
+        "choices": [{
+            "message": {"content": [
+                {"type": "text", "text": '{"translations": ['},
+                {"type": "text", "text": None},
+                {"type": "image_url", "text": "ignored"},
+                {"type": "text", "text": '"Ок"]}'},
+            ]},
+            "finish_reason": "stop",
+        }],
+    })
+    raw_list, cut = oa._ask_raw(TranslateRequest(texts=["Hi"], src="en", tgt="ru"))
+    check("OpenAICompatTranslator: собирает content-массив из text-частей",
+          raw_list == '{"translations": ["Ок"]}' and not cut, f"raw={raw_list!r}")
+
+    oa._post = lambda *a, **kw: FakeResp({"choices": [{"message": {"content": None}, "finish_reason": "stop"}]})
+    empty_err = False
+    try:
+        oa._ask_raw(TranslateRequest(texts=["Hi"], src="en", tgt="ru"))
+    except TranslateError:
+        empty_err = True
+    check("OpenAICompatTranslator: пустой/null content даёт понятную TranslateError", empty_err)
+
+    # 3. Студия Full Vision: всегда screen=False и retranslate=True обходит dHash-кэш
+    tmp = Path(tempfile.mkdtemp())
+    cfg = Config(tmp / "config.json")
+    cfg.update(source_lang="ja", target_lang="ru", translator="gemini",
+               vision_mode="full", content_mode="screen")
+    cfg["translators"]["gemini"]["api_key"] = "test-key"
+    seen_calls: list[bool] = []
+
+    class StudioVisionLLM:
+        uses_llm = True
+        title = "StudioVision"
+
+        def translate(self, req: TranslateRequest) -> list[str]:
+            seen_calls.append(req.screen)
+            n = len(seen_calls)
+            req.vision_items = [{"box": [100, 100, 300, 500], "orig": "行くぞ", "tr": f"Дубль {n}", "sfx": False}]
+            return [f"Дубль {n}"]
+
+    pipe = Pipeline(cfg)
+    pipe._translator = StudioVisionLLM()
+    pipe._translator_key = "gemini"
+    chap = tmp / "chapter"
+    chap.mkdir()
+    Image.new("RGB", (400, 600), (245, 245, 245)).save(chap / "01.png")
+    proj = Project.open(chap)
+    studio_engine.prepare_page(pipe, proj, proj.pages[0])
+    studio_engine.prepare_page(pipe, proj, proj.pages[0], retranslate=True)
+    check("Studio Full Vision: использует screen=False и retranslate=True переводит заново",
+          seen_calls == [False, False] and proj.pages[0].blocks[0].translation == "Дубль 2",
+          f"seen_calls={seen_calls} tr={proj.pages[0].blocks[0].translation if proj.pages[0].blocks else None!r}")
+    pipe.close()
+
+
 def main() -> int:
     test_image_prep_and_tiling()
     test_parse_and_dedupe()
@@ -290,6 +369,7 @@ def main() -> int:
     test_pipeline_and_studio_full_vision()
     test_dhash_cache_and_live_toggle()
     test_snap_to_bubble()
+    test_salvage_and_openai_and_studio_retranslate()
     failed = [r for r in rows if not r[0]]
     print(f"failed: {len(failed)}")
     return 1 if failed else 0

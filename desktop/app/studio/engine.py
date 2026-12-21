@@ -179,24 +179,26 @@ def prepare_page(pipeline: Pipeline, project: Project, page: Page, retranslate: 
     check = checkpoint or _nothing
     vmode = pipeline._vision_mode()
     pil_img: Image.Image | None = None
+    if vmode == vision.VISION_FULL and (page.status == "new" or not page.blocks or retranslate or reset):
+        check()
+        arr = load_image(project.image_path(page))
+        res = pipeline.process(Image.fromarray(arr), translate=True, screen=False, force=retranslate or reset)
+        del arr
+        check()
+        blocks = []
+        for b in res.bubbles:
+            blk = Block.new(b.box, lines=[ln.box for ln in b.lines], source=b.text,
+                            kind=b.kind, bg=tuple(b.bg_color), lang=b.lang)
+            blk.translation = b.translation
+            blk.enabled = bool(b.translation or b.text.strip())
+            blocks.append(blk)
+        page.blocks = blocks
+        page.error = res.error
+        page.status = "error" if page.error else "done"
+        return
     if page.status == "new" or not page.blocks:
         check()
         arr = load_image(project.image_path(page))
-        if vmode == vision.VISION_FULL:
-            res = pipeline.process(Image.fromarray(arr), translate=True)
-            del arr
-            check()
-            blocks = []
-            for b in res.bubbles:
-                blk = Block.new(b.box, lines=[ln.box for ln in b.lines], source=b.text,
-                                kind=b.kind, bg=tuple(b.bg_color), lang=b.lang)
-                blk.translation = b.translation
-                blk.enabled = bool(b.translation or b.text.strip())
-                blocks.append(blk)
-            page.blocks = blocks
-            page.error = res.error
-            page.status = "error" if page.error else "done"
-            return
         blocks = detect(pipeline, arr, checkpoint)
         if vmode == vision.VISION_CONTEXT:
             pil_img = Image.fromarray(arr)

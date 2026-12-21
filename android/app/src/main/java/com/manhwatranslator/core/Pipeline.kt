@@ -95,13 +95,32 @@ class Pipeline(private val ctx: Context) {
     private fun persistTitle(s: Settings) {
         val id = s.activeTitle
         if (id.isBlank()) return
-        val t = TitleStore.load(ctx, id) ?: return
-        t.history.clear()
-        t.history.addAll(history)
-        t.cache.clear()
-        t.cache.putAll(cache)
-        TitleStore.save(ctx, t)
-        loadedStamp = TitleStore.file(ctx, id).lastModified()
+        synchronized(TitleStore.lock) {
+            val t = TitleStore.load(ctx, id) ?: return
+            val diskStamp = TitleStore.file(ctx, id).lastModified()
+            val mergedExternally = diskStamp != loadedStamp && loadedStamp > 0L
+            if (mergedExternally) {
+                // Файл обновился извне (например, синхронизацией) во время перевода — не затираем чужие записи
+                val seen = HashSet(t.history)
+                for (pair in history) {
+                    if (seen.add(pair)) t.history.addLast(pair)
+                }
+                t.cache.putAll(cache)
+            } else {
+                t.history.clear()
+                t.history.addAll(history)
+                t.cache.clear()
+                t.cache.putAll(cache)
+            }
+            TitleStore.save(ctx, t)
+            if (mergedExternally) {
+                history.clear()
+                history.addAll(t.history)
+                cache.clear()
+                cache.putAll(t.cache)
+            }
+            loadedStamp = TitleStore.file(ctx, id).lastModified()
+        }
     }
 
     /**

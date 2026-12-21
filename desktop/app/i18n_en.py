@@ -261,6 +261,7 @@ EN: dict[str, str] = {
     "OpenAI-совместимый": "OpenAI-compatible",
     "Укажите адрес сервера и модель в настройках.": "Enter the server address and the model in the settings.",
     "Сервер вернул неожиданный ответ.": "The server returned an unexpected response.",
+    "Сервер вернул пустой ответ.": "The server returned an empty response.",
     "Claude: укажите API-ключ в настройках (platform.claude.com).":
         "Claude: enter the API key in the settings (platform.claude.com).",
     "Claude: неожиданный ответ сервера.": "Claude: unexpected server response.",

@@ -58,6 +58,8 @@ class Title(
 data class TitleInfo(val id: String, val name: String, val lines: Int, val glossary: String, val updated: Long)
 
 object TitleStore {
+    val lock = Any()
+
     fun dir(ctx: Context): File = File(ctx.filesDir, "titles").apply { mkdirs() }
 
     fun file(ctx: Context, id: String): File = File(dir(ctx), "$id.json")
@@ -72,15 +74,16 @@ object TitleStore {
             }
         }.sortedByDescending { it.updated }
 
-    fun load(ctx: Context, id: String): Title? = try {
-        val f = file(ctx, id)
-        if (id.isNotBlank() && f.exists()) Title.fromJson(f.readText()) else null
-    } catch (e: Exception) {
-        null
+    fun load(ctx: Context, id: String): Title? = synchronized(lock) {
+        try {
+            val f = file(ctx, id)
+            if (id.isNotBlank() && f.exists()) Title.fromJson(f.readText()) else null
+        } catch (e: Exception) {
+            null
+        }
     }
 
-    @Synchronized
-    fun save(ctx: Context, t: Title) {
+    fun save(ctx: Context, t: Title) = synchronized(lock) {
         while (t.history.size > Title.MAX_HISTORY) t.history.removeFirst()
         while (t.cache.size > Title.MAX_CACHE) t.cache.remove(t.cache.keys.first())
         t.updated = System.currentTimeMillis()
@@ -101,7 +104,7 @@ object TitleStore {
     }
 
     /** Забыть реплики и кэш, оставив название и глоссарий. */
-    fun clearContext(ctx: Context, id: String) {
+    fun clearContext(ctx: Context, id: String) = synchronized(lock) {
         val t = load(ctx, id) ?: return
         t.history.clear()
         t.cache.clear()

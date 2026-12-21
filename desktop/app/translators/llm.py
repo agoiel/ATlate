@@ -143,6 +143,39 @@ def build_messages(req: TranslateRequest) -> tuple[str, str]:
     return system, "\n".join(parts)
 
 
+def _salvage_truncated_vision(raw: str) -> tuple[list[dict], str, list[dict]] | None:
+    """Спасти уже закрытые объекты из оборванного JSON-массива Full Vision."""
+    if not isinstance(raw, str):
+        return None
+    text = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.MULTILINE).strip()
+    detected = ""
+    m_lang = re.search(r'"source_language"\s*:\s*"([^"]{1,8})"', text)
+    if m_lang:
+        detected = m_lang.group(1).strip()
+    m_arr = re.search(r'"items"\s*:\s*\[', text)
+    pos = m_arr.end() if m_arr else (text.find("[") + 1 if "[" in text else -1)
+    if pos < 0:
+        return None
+    decoder = json.JSONDecoder()
+    items: list[dict] = []
+    n = len(text)
+    while pos < n:
+        while pos < n and text[pos] in " \t\r\n,":
+            pos += 1
+        if pos >= n or text[pos] == "]":
+            break
+        if text[pos] != "{":
+            break
+        try:
+            obj, end = decoder.raw_decode(text, pos)
+        except json.JSONDecodeError:
+            break
+        if isinstance(obj, dict):
+            items.append(obj)
+        pos = end
+    return (items, detected, []) if items else None
+
+
 def parse_full_vision(raw: str) -> tuple[list[dict], str, list[dict]]:
     """Разобрать ответ Full Vision → (items, detected_lang, terms)."""
     data = _load_json(raw)
@@ -160,6 +193,9 @@ def parse_full_vision(raw: str) -> tuple[list[dict], str, list[dict]]:
     else:
         raw_items = None
     if not isinstance(raw_items, list):
+        salvaged = _salvage_truncated_vision(raw)
+        if salvaged is not None:
+            return salvaged
         raise TranslateError(tr("ИИ вернул ответ не в формате JSON. Попробуйте ещё раз или смените модель."))
     items = [it for it in raw_items if isinstance(it, dict)]
     return items, detected, terms
@@ -183,6 +219,8 @@ def parse_translations(raw: str, n: int) -> list[str]:
 
 
 def _load_json(raw: str):
+    if not isinstance(raw, str):
+        return None
     text = raw.strip()
     text = re.sub(r"^```(?:json)?|```$", "", text, flags=re.MULTILINE).strip()
     data = None
@@ -365,9 +403,17 @@ class OpenAICompatTranslator(LLMTranslator):
             raise
         try:
             choice = r.json()["choices"][0]
-            raw = choice["message"]["content"]
-        except (KeyError, IndexError, ValueError) as e:
+            content = choice["message"]["content"]
+        except (KeyError, IndexError, ValueError, TypeError) as e:
             raise TranslateError(tr("Сервер вернул неожиданный ответ.")) from e
+        if isinstance(content, list):
+            raw = "".join((p.get("text") or "") for p in content if isinstance(p, dict) and p.get("type") == "text")
+        elif isinstance(content, str):
+            raw = content
+        else:
+            raw = ""
+        if not raw.strip():
+            raise TranslateError(tr("Сервер вернул пустой ответ."))
         return raw, choice.get("finish_reason") == "length"
 
 
