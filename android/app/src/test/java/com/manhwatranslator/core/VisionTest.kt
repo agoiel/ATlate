@@ -171,4 +171,18 @@ class VisionTest {
         val kept = Vision.snapToBubble(PixelImage(w, h, openPx), loose, 0xFFFFFFFF.toInt())
         assertEquals(loose, kept)
     }
+
+    @Test
+    fun parseFullJsonSalvagesTruncatedResponse() {
+        val raw = """```json
+            {"source_language": "ko", "items": [
+              {"box": [10, 10, 100, 100], "orig": "안녕", "tr": "Привет", "sfx": false},
+              {"box": [10, 200, 100, 300], "orig": "세상", "tr": "Мир", "sfx": false},
+              {"box": [10, 400, 100, 500], "orig": "잘려""".trimIndent()
+        val (items, detected, _) = Vision.parseFullJson(raw)
+        assertEquals("ko", detected)
+        assertEquals(2, items.size)
+        assertEquals("Привет", items[0].tr)
+        assertEquals("Мир", items[1].tr)
+    }
 }

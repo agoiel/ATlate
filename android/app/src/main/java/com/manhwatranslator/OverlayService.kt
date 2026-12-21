@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -36,6 +37,7 @@ import com.manhwatranslator.core.Vocabulary
 import com.manhwatranslator.core.Word
 import com.manhwatranslator.core.wordsOf
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Фоновая служба: держит захват экрана, плавающую кнопку и слой с переводом.
@@ -153,6 +155,26 @@ class OverlayService : Service() {
         running = true
         if (settings.translateMode == "live") setLive(true)
         return START_NOT_STICKY
+    }
+
+    private fun runWorker(block: () -> Unit): Boolean {
+        if (!running || worker.isShutdown) return false
+        return try {
+            worker.execute(block)
+            true
+        } catch (_: RejectedExecutionException) {
+            false
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!running) return
+        capturer?.resize(this)
+        clearTranslation()
+        liveShown = false
+        prevThumb = null
+        baseThumb = null
     }
 
     override fun onDestroy() {
@@ -403,7 +425,7 @@ class OverlayService : Service() {
         val title = TitleStore.load(this, settings.activeTitle)?.name ?: ""
         val entry = Vocabulary.Entry(word, lang = lang, tgt = settings.targetLang, context = bubble.text,
             contextTr = bubble.translation, title = title)
-        worker.execute {
+        runWorker {
             val failed = try {
                 entry.translation = Vocabulary.translateWord(this, settings, word, lang, entry.context, entry.contextTr).first
                 ""
@@ -412,7 +434,7 @@ class OverlayService : Service() {
             }
             val (saved, _) = try { Vocabulary.add(this, entry) } catch (_: Exception) { entry to false }
             main.post {
-                if (chips === shown && shown != null) {
+                if (running && chips === shown && shown != null) {
                     shown.say(if (failed.isEmpty()) trf("%s — %s · в словарике", saved.word, saved.translation.ifBlank { "?" })
                     else trf("%s — в словарике, перевод не получен", saved.word))
                     main.postDelayed(dismissChips, 2500)
@@ -620,7 +642,7 @@ class OverlayService : Service() {
             val crop = Bitmap.createBitmap(full, r.left, r.top, r.width(), r.height())
             if (crop !== full) full.recycle()
             timings.mark(tr("снимок"))
-            worker.execute {
+            if (!runWorker {
                 val res = try {
                     pipeline.process(crop, settings, timings = timings, live = fromLive)
                 } catch (e: Exception) {
@@ -629,6 +651,10 @@ class OverlayService : Service() {
                 }
                 crop.recycle()
                 main.post { if (running) showResult(res, r, fromLive) }
+            }) {
+                crop.recycle()
+                busy = false
+                updateButton()
             }
         }, 220)
     }
@@ -734,6 +760,10 @@ class OverlayService : Service() {
         clearTranslation()
         toast(tr("Сравниваю… это займёт несколько секунд"))
         main.postDelayed({
+            if (!running) {
+                busy = false
+                return@postDelayed
+            }
             val full = cap.capture()
             button?.visibility = View.VISIBLE
             debugWrap?.visibility = View.VISIBLE
@@ -747,7 +777,7 @@ class OverlayService : Service() {
             }
             val crop = Bitmap.createBitmap(full, r.left, r.top, r.width(), r.height())
             if (crop !== full) full.recycle()
-            worker.execute {
+            if (!runWorker {
                 val text = try {
                     tr("Сравнение распознавания") + "\n" + pipeline.compare(crop, settings).report()
                 } catch (e: Exception) {
@@ -756,10 +786,15 @@ class OverlayService : Service() {
                 crop.recycle()
                 DevLog.append(this, text)
                 main.post {
+                    if (!running) return@post
                     busy = false
                     updateButton()
                     showDebugPanel(text, r)
                 }
+            }) {
+                crop.recycle()
+                busy = false
+                updateButton()
             }
         }, 220)
     }

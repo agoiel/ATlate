@@ -58,6 +58,8 @@ class Title(
 data class TitleInfo(val id: String, val name: String, val lines: Int, val glossary: String, val updated: Long)
 
 object TitleStore {
+    val lock = Any()
+
     fun dir(ctx: Context): File = File(ctx.filesDir, "titles").apply { mkdirs() }
 
     fun file(ctx: Context, id: String): File = File(dir(ctx), "$id.json")
@@ -72,22 +74,25 @@ object TitleStore {
             }
         }.sortedByDescending { it.updated }
 
-    fun load(ctx: Context, id: String): Title? = try {
-        val f = file(ctx, id)
-        if (id.isNotBlank() && f.exists()) Title.fromJson(f.readText()) else null
-    } catch (e: Exception) {
-        null
+    fun load(ctx: Context, id: String): Title? = synchronized(lock) {
+        try {
+            val f = file(ctx, id)
+            if (id.isNotBlank() && f.exists()) Title.fromJson(f.readText()) else null
+        } catch (e: Exception) {
+            null
+        }
     }
 
-    @Synchronized
     fun save(ctx: Context, t: Title) {
-        while (t.history.size > Title.MAX_HISTORY) t.history.removeFirst()
-        while (t.cache.size > Title.MAX_CACHE) t.cache.remove(t.cache.keys.first())
-        t.updated = System.currentTimeMillis()
-        val f = file(ctx, t.id)
-        val tmp = File(f.path + ".tmp")
-        tmp.writeText(t.toJson())
-        tmp.renameTo(f)
+        synchronized(lock) {
+            while (t.history.size > Title.MAX_HISTORY) t.history.removeFirst()
+            while (t.cache.size > Title.MAX_CACHE) t.cache.remove(t.cache.keys.first())
+            t.updated = System.currentTimeMillis()
+            val f = file(ctx, t.id)
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(t.toJson())
+            tmp.renameTo(f)
+        }
     }
 
     fun create(ctx: Context, name: String, glossary: String): Title {
@@ -102,10 +107,12 @@ object TitleStore {
 
     /** Забыть реплики и кэш, оставив название и глоссарий. */
     fun clearContext(ctx: Context, id: String) {
-        val t = load(ctx, id) ?: return
-        t.history.clear()
-        t.cache.clear()
-        save(ctx, t)
+        synchronized(lock) {
+            val t = load(ctx, id) ?: return
+            t.history.clear()
+            t.cache.clear()
+            save(ctx, t)
+        }
     }
 }
 

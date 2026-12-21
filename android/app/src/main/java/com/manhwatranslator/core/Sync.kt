@@ -480,37 +480,39 @@ object Sync {
         Vocabulary.save(ctx, vList)
 
         val tArr = merged.getJSONArray("titles")
-        for (i in 0 until tArr.length()) {
-            val td = tArr.getJSONObject(i)
-            val tid = safeTitleId(td.optString("id"))
-            if (tid.isEmpty()) continue
-            val existing = TitleStore.load(ctx, tid)
-            val hist = ArrayDeque<Pair<String, String>>()
-            val hArr = td.optJSONArray("history") ?: JSONArray()
-            for (j in 0 until hArr.length()) {
-                val p = hArr.optJSONArray(j) ?: continue
-                if (p.length() >= 2) hist.addLast(p.optString(0) to p.optString(1))
-            }
-            val cache = LinkedHashMap<String, String>()
-            val cObj = td.optJSONObject("cache")
-            if (cObj != null) {
-                val ck = cObj.keys()
-                while (ck.hasNext()) {
-                    val k = ck.next()
-                    cache[k] = cObj.optString(k)
+        synchronized(TitleStore.lock) {
+            for (i in 0 until tArr.length()) {
+                val td = tArr.getJSONObject(i)
+                val tid = safeTitleId(td.optString("id"))
+                if (tid.isEmpty()) continue
+                val existing = TitleStore.load(ctx, tid)
+                val hist = ArrayDeque<Pair<String, String>>()
+                val hArr = td.optJSONArray("history") ?: JSONArray()
+                for (j in 0 until hArr.length()) {
+                    val p = hArr.optJSONArray(j) ?: continue
+                    if (p.length() >= 2) hist.addLast(p.optString(0) to p.optString(1))
                 }
+                val cache = LinkedHashMap<String, String>()
+                val cObj = td.optJSONObject("cache")
+                if (cObj != null) {
+                    val ck = cObj.keys()
+                    while (ck.hasNext()) {
+                        val k = ck.next()
+                        cache[k] = cObj.optString(k)
+                    }
+                }
+                val title = Title(
+                    id = tid,
+                    name = td.optString("name", tid),
+                    glossary = td.optString("glossary"),
+                    history = hist,
+                    cache = cache,
+                    updated = normTs(td.optLong("updated")) * 1000L,
+                )
+                // Сохраняем локальный профиль экрана телефона (координаты области чтения)
+                title.profile = existing?.profile
+                TitleStore.save(ctx, title)
             }
-            val title = Title(
-                id = tid,
-                name = td.optString("name", tid),
-                glossary = td.optString("glossary"),
-                history = hist,
-                cache = cache,
-                updated = normTs(td.optLong("updated")) * 1000L,
-            )
-            // Сохраняем локальный профиль экрана телефона (координаты области чтения)
-            title.profile = existing?.profile
-            TitleStore.save(ctx, title)
         }
 
         return merged to stats

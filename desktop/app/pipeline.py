@@ -75,6 +75,7 @@ class Pipeline:
         self._vision_cache: OrderedDict[tuple[int, str], list] = OrderedDict()
         self.history: deque[tuple[str, str]] = deque(maxlen=titles.MAX_HISTORY)
         self._title_id: str | None = None
+        self._title_mtime: float = 0.0
         self._pool: ThreadPoolExecutor | None = None
         self._glossary_stamp = 0
         self._fallbacks: dict[str, Translator] = {}
@@ -105,12 +106,14 @@ class Pipeline:
         self._vision_cache.clear()
         self.history.clear()
         self._title_id = None
+        self._title_mtime = 0.0
         self.reset_auto()
 
     def _sync_title(self) -> None:
-        """Подгрузить контекст активного тайтла, если тайтл сменился."""
+        """Подгрузить контекст активного тайтла, если тайтл сменился или обновился на диске (например, после синхронизации)."""
         tid = self.cfg.get("active_title") or ""
-        if tid == self._title_id:
+        mtime = titles.mtime(tid)
+        if tid == self._title_id and mtime == self._title_mtime:
             return
         self.cache.clear()
         self._vision_cache.clear()
@@ -120,16 +123,36 @@ class Pipeline:
             self.cache.update(t.cache)
             self.history.extend(t.history)
         self._title_id = tid
+        self._title_mtime = titles.mtime(tid)
 
     def _persist_title(self) -> None:
-        t = titles.load(self.cfg.get("active_title") or "")
-        if not t:
+        tid = self.cfg.get("active_title") or ""
+        if not tid:
             return
-        t.history.clear()
-        t.history.extend(self.history)
-        t.cache.clear()
-        t.cache.update(self.cache)
-        titles.save(t)
+        with titles.LOCK:
+            t = titles.load(tid)
+            if not t:
+                return
+            disk_mtime = titles.mtime(tid)
+            if disk_mtime != self._title_mtime and self._title_mtime > 0.0:
+                # Файл обновился извне (например, синхронизацией) во время перевода — не затираем чужие записи
+                seen = set(t.history)
+                for pair in self.history:
+                    if pair not in seen:
+                        t.history.append(pair)
+                        seen.add(pair)
+                t.cache.update(self.cache)
+                self.history.clear()
+                self.history.extend(t.history)
+                self.cache.clear()
+                self.cache.update(t.cache)
+            else:
+                t.history.clear()
+                t.history.extend(self.history)
+                t.cache.clear()
+                t.cache.update(self.cache)
+            titles.save(t)
+            self._title_mtime = titles.mtime(tid)
 
     def reload(self) -> None:
         """Перечитать настройки (после окна настроек)."""
@@ -395,7 +418,7 @@ class Pipeline:
             self._vision_cache.popitem(last=False)
 
     def _process_full_vision(self, image: Image.Image, result: PageResult, watch: _Stopwatch,
-                             screen: bool, t0: float) -> PageResult:
+                             screen: bool, t0: float, force: bool = False) -> PageResult:
         cfg = self.cfg
         src_code = cfg["source_lang"]
         tor = self.translator
@@ -406,7 +429,7 @@ class Pipeline:
         frame_hash = vision.dhash(image)
         scope = (f"{src_code}>{cfg['target_lang']}|{cfg['translator']}|"
                  f"{self._glossary_name or ''}|{int(screen)}|{int(skip_sfx)}|{image.width}x{image.height}")
-        cached = self._vision_cache_get(frame_hash, scope)
+        cached = None if force else self._vision_cache_get(frame_hash, scope)
         if cached is not None:
             result.bubbles = cached
             result.line_count = len(result.bubbles)
@@ -482,18 +505,20 @@ class Pipeline:
         )
         return result
 
-    def process(self, image: Image.Image, translate: bool = True, live: bool = False) -> PageResult:
+    def process(self, image: Image.Image, translate: bool = True, live: bool = False,
+                screen: bool | None = None, force: bool = False) -> PageResult:
         cfg = self.cfg
         lang = cfg["source_lang"]
         info = languages.src(lang)
         result = PageResult(image_size=image.size)
-        screen = cfg.get("content_mode") == "screen"
+        if screen is None:
+            screen = cfg.get("content_mode") == "screen"
         t0 = time.perf_counter()
         watch = _Stopwatch()
         self._sync_title()
 
         if translate and self._vision_mode(live=live) == vision.VISION_FULL:
-            return self._process_full_vision(image, result, watch, screen, t0)
+            return self._process_full_vision(image, result, watch, screen, t0, force=force)
 
         note = ""
         try:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 import time
 import uuid
 from collections import OrderedDict, deque
@@ -19,6 +20,7 @@ from .config import DATA_ROOT
 TITLES_DIR = DATA_ROOT / "titles"
 MAX_HISTORY = 60
 MAX_CACHE = 3000
+LOCK = threading.RLock()
 
 
 @dataclass
@@ -65,10 +67,11 @@ def snapshot(cfg: dict) -> dict:
 
 def remember(title_id: str, cfg: dict) -> None:
     """Запомнить у тайтла текущие область, режим и языки (перед переключением на другой)."""
-    t = load(title_id)
-    if t is not None:
-        t.profile = snapshot(cfg)
-        save(t)
+    with LOCK:
+        t = load(title_id)
+        if t is not None:
+            t.profile = snapshot(cfg)
+            save(t)
 
 
 def path(title_id: str) -> Path:
@@ -76,24 +79,36 @@ def path(title_id: str) -> Path:
     return TITLES_DIR / f"{title_id}.json"
 
 
+def mtime(title_id: str) -> float:
+    if not title_id:
+        return 0.0
+    try:
+        p = TITLES_DIR / f"{title_id}.json"
+        return p.stat().st_mtime if p.exists() else 0.0
+    except OSError:
+        return 0.0
+
+
 def load(title_id: str) -> Title | None:
     if not title_id:
         return None
-    p = path(title_id)
-    try:
-        return Title.from_dict(json.loads(p.read_text(encoding="utf-8"))) if p.exists() else None
-    except (OSError, ValueError, KeyError):
-        return None
+    with LOCK:
+        p = path(title_id)
+        try:
+            return Title.from_dict(json.loads(p.read_text(encoding="utf-8"))) if p.exists() else None
+        except (OSError, ValueError, KeyError):
+            return None
 
 
 def save(t: Title) -> None:
-    while len(t.cache) > MAX_CACHE:
-        t.cache.popitem(last=False)
-    t.updated = time.time()
-    p = path(t.id)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(t.to_dict(), ensure_ascii=False), encoding="utf-8")
-    tmp.replace(p)
+    with LOCK:
+        while len(t.cache) > MAX_CACHE:
+            t.cache.popitem(last=False)
+        t.updated = time.time()
+        p = path(t.id)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(t.to_dict(), ensure_ascii=False), encoding="utf-8")
+        tmp.replace(p)
 
 
 def create(name: str, glossary: str = "") -> Title:
@@ -110,11 +125,12 @@ def delete(title_id: str) -> None:
 
 
 def clear_context(title_id: str) -> None:
-    t = load(title_id)
-    if t:
-        t.history.clear()
-        t.cache.clear()
-        save(t)
+    with LOCK:
+        t = load(title_id)
+        if t:
+            t.history.clear()
+            t.cache.clear()
+            save(t)
 
 
 def list_titles() -> list[Title]:

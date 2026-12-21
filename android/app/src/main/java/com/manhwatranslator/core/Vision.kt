@@ -269,9 +269,13 @@ object Vision {
             text = m?.value ?: ""
             try { parseRoot(text) } catch (_: Exception) { null to null }
         }
-        if (arr == null) throw TranslateException(tr("ИИ вернул ответ не в формате JSON. Попробуйте ещё раз."))
+        var salvagedDetected = ""
+        val resolvedArr = arr ?: salvageTruncatedJson(raw)?.let { (a, lang) ->
+            salvagedDetected = lang
+            a
+        } ?: throw TranslateException(tr("ИИ вернул ответ не в формате JSON. Попробуйте ещё раз."))
 
-        val detected = obj?.optString("source_language")?.trim()?.take(8).orEmpty()
+        val detected = (obj?.optString("source_language")?.trim()?.take(8).orEmpty()).ifBlank { salvagedDetected }
         val terms = ArrayList<GlossaryEntry>()
         val rawTerms = obj?.optJSONArray("terms")
         if (rawTerms != null) {
@@ -282,8 +286,8 @@ object Vision {
         }
 
         val items = ArrayList<VisionItem>()
-        for (i in 0 until arr.length()) {
-            val it = arr.optJSONObject(i) ?: continue
+        for (i in 0 until resolvedArr.length()) {
+            val it = resolvedArr.optJSONObject(i) ?: continue
             val bArr = it.optJSONArray("box") ?: it.optJSONArray("bbox") ?: continue
             if (bArr.length() != 4) continue
             val coords = listOf(
@@ -299,6 +303,53 @@ object Vision {
             items.add(VisionItem(coords, orig, trText, it.optBoolean("sfx", false)))
         }
         return Triple(items, detected, terms)
+    }
+
+    /** Спасти уже закрытые объекты из оборванного JSON-массива Full Vision. */
+    private fun salvageTruncatedJson(raw: String): Pair<JSONArray, String>? {
+        val text = raw.trim().replace(Regex("^```(?:json)?|```$", RegexOption.MULTILINE), "").trim()
+        val detected = Regex("\"source_language\"\\s*:\\s*\"([^\"]{1,8})\"")
+            .find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val arrMatch = Regex("\"items\"\\s*:\\s*\\[").find(text)
+        var pos = arrMatch?.range?.last?.plus(1) ?: text.indexOf('[').let { if (it >= 0) it + 1 else -1 }
+        if (pos < 0 || pos >= text.length) return null
+
+        val out = JSONArray()
+        val n = text.length
+        while (pos < n) {
+            while (pos < n && text[pos] in " \t\r\n,") pos++
+            if (pos >= n || text[pos] != '{') break
+            val start = pos
+            var depth = 0
+            var inStr = false
+            var esc = false
+            var end = -1
+            while (pos < n) {
+                val ch = text[pos]
+                if (inStr) {
+                    if (esc) esc = false
+                    else if (ch == '\\') esc = true
+                    else if (ch == '"') inStr = false
+                } else {
+                    when (ch) {
+                        '"' -> inStr = true
+                        '{' -> depth++
+                        '}' -> {
+                            depth--
+                            if (depth == 0) { end = pos + 1; pos++; break }
+                        }
+                    }
+                }
+                pos++
+            }
+            if (end < 0) break
+            try {
+                out.put(JSONObject(text.substring(start, end)))
+            } catch (_: Exception) {
+                break
+            }
+        }
+        return if (out.length() > 0) out to detected else null
     }
 
     private fun sampleBg(img: PixelImage?, box: Box, sfx: Boolean): Pair<String, Int> {

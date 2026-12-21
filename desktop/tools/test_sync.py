@@ -205,10 +205,35 @@ def test_pin_rate_limit() -> None:
         srv.stop()
 
 
+def test_windows_safe_names_and_archive_extract() -> None:
+    import zipfile
+    from app.studio.project import extract_archive
+
+    check("_safe_glossary_file: санитизирует запрещённые символы и резервные имена Windows",
+          sync._safe_glossary_file("a:b?c*.json") == "a_b_c_.json"
+          and sync._safe_glossary_file("CON.json") == "_CON.json"
+          and sync._safe_glossary_file("nul") == "_nul.json",
+          f"got={(sync._safe_glossary_file('a:b?c*.json'), sync._safe_glossary_file('CON.json'), sync._safe_glossary_file('nul'))}")
+
+    tmp = Path(tempfile.mkdtemp())
+    cbz = tmp / "chapter.cbz"
+    with zipfile.ZipFile(cbz, "w") as z:
+        z.writestr("ch1/001.png", b"img1")
+        z.writestr("ch2/001.png", b"img2")
+        z.writestr("ch1_001.png", b"img3")
+    extracted = extract_archive(cbz)
+    files = sorted(p.name for p in extracted.iterdir())
+    contents = sorted(p.read_bytes() for p in extracted.iterdir())
+    check("extract_archive: не перезаписывает одноимённые файлы из разных подпапок архива",
+          len(files) == 3 and contents == [b"img1", b"img2", b"img3"],
+          f"files={files}")
+
+
 def main() -> int:
     test_merge_rules()
     test_file_and_wifi_server()
     test_pin_rate_limit()
+    test_windows_safe_names_and_archive_extract()
     failed = [r for r in rows if not r[0]]
     print(f"failed: {len(failed)}")
     return 1 if failed else 0
