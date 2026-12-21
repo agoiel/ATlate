@@ -72,7 +72,7 @@ def _safe_glossary_file(name: str) -> str:
     raw = str(name or "").strip()
     if not raw or "/" in raw or "\\" in raw or ".." in raw:
         return ""
-    base = Path(raw).name.strip()
+    base = raw
     if base.lower().endswith(".json"):
         stem = base[:-5]
     else:
