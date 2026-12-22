@@ -427,9 +427,34 @@ def test_audit_pass2_fixes_and_security() -> None:
     img_t.save(chap2 / "01.png")
     proj2 = Project.open(chap2)
     studio_engine.prepare_page(pipe2, proj2, proj2.pages[0])
-    check("Studio Full Vision: оборванная страница получает status='error', а не 'done'",
-          proj2.pages[0].status == "error" and bool(proj2.pages[0].error) and len(proj2.pages[0].blocks) == 1,
-          f"status={proj2.pages[0].status} err={proj2.pages[0].error!r}")
+    check("Studio Full Vision: оборванная страница получает status='error' и partial=True",
+          proj2.pages[0].status == "error" and proj2.pages[0].partial
+          and bool(proj2.pages[0].error) and len(proj2.pages[0].blocks) == 1,
+          f"status={proj2.pages[0].status} partial={proj2.pages[0].partial} err={proj2.pages[0].error!r}")
+
+    # Повторный «Перевести главу» (retranslate=False) на частичной странице: добирает пропущенные блоки,
+    # сохраняя ручную правку, и только после полного ответа переводит страницу в status='done', partial=False
+    proj2.pages[0].blocks[0].translation = "Ручная правка на частичной"
+
+    class CompleteGemini(GeminiTranslator):
+        def _ask_raw(self, req: TranslateRequest) -> tuple[str, bool]:
+            return (json.dumps({
+                "source_language": "ko",
+                "items": [
+                    {"box": [10, 10, 100, 100], "orig": "안녕", "tr": "Привет", "sfx": False},
+                    {"box": [10, 200, 100, 300], "orig": "세상", "tr": "Мир", "sfx": False},
+                ],
+            }), False)
+
+    pipe2._translator = CompleteGemini({"api_key": "k"})
+    studio_engine.prepare_page(pipe2, proj2, proj2.pages[0], retranslate=False)
+    check("Studio Full Vision: повтор частичной страницы находит новые блоки и хранит ручные правки",
+          proj2.pages[0].status == "done" and not proj2.pages[0].partial
+          and len(proj2.pages[0].blocks) == 2
+          and proj2.pages[0].blocks[0].translation == "Ручная правка на частичной"
+          and proj2.pages[0].blocks[1].translation == "Мир",
+          f"status={proj2.pages[0].status} partial={proj2.pages[0].partial} "
+          f"trs={[b.translation for b in proj2.pages[0].blocks]}")
     pipe2.close()
 
     # 3. Переключение тайтла во время перевода: реплики уходят в исходный тайтл A, а не в тайтл B
@@ -507,6 +532,27 @@ def test_audit_pass2_fixes_and_security() -> None:
         check("Config DPAPI: старый открытый ключ автомигрируется в зашифрованный вид",
               c_leg["translators"]["claude"]["api_key"] == "sk-ant-legacy"
               and "sk-ant-legacy" not in migrated_disk and "dpapi:" in migrated_disk)
+
+        # Сбой расшифровки DPAPI (чужой ПК/пользователь): пусто в памяти, но шифротекст на диске НЕ затирается
+        foreign_blob = "dpapi:bm90LWEtdmFsaWQtZHBhcGktYmxvYg=="
+        foreign_path = tmp / "foreign_cfg.json"
+        foreign_path.write_text(
+            json.dumps({"translators": {"gemini": {"api_key": foreign_blob}}, "theme": "light"}),
+            encoding="utf-8",
+        )
+        c_for = Config(foreign_path)
+        c_for["theme"] = "dark"
+        c_for.save()
+        saved_after_other_edit = json.loads(foreign_path.read_text(encoding="utf-8"))
+        c_for["translators"]["gemini"]["api_key"] = "new-key-789"
+        c_for.save()
+        saved_after_new_key = json.loads(foreign_path.read_text(encoding="utf-8"))
+        check("Config DPAPI: сбой расшифровки сохраняет прежний шифротекст, пока не введён новый ключ",
+              c_for["translators"]["gemini"]["api_key"] == "new-key-789"
+              and saved_after_other_edit["translators"]["gemini"]["api_key"] == foreign_blob
+              and saved_after_new_key["translators"]["gemini"]["api_key"] != foreign_blob
+              and saved_after_new_key["translators"]["gemini"]["api_key"].startswith("dpapi:"),
+              f"kept={saved_after_other_edit['translators']['gemini']['api_key']!r}")
 
 
 def main() -> int:

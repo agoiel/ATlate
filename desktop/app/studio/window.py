@@ -1350,6 +1350,7 @@ class StudioWindow(QWidget):
                 return
         page.status = "new"
         page.blocks = []
+        page.partial = False
         self._start([self.index], False)
 
     def _start(self, indices: list[int], retranslate: bool) -> None:

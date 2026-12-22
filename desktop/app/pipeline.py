@@ -488,6 +488,7 @@ class Pipeline:
         except TranslateError as e:
             result.error = str(e)
 
+        result.truncated = truncated
         if truncated and not result.error:
             result.error = tr("Ответ ИИ оборвался — показана только часть облаков. Попробуйте ещё раз.")
 

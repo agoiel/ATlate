@@ -169,6 +169,51 @@ def render(project: Project, page: Page, original: np.ndarray | None = None,
     return Rendered(arr, clean, result, layouts)
 
 
+def _box_iou(a: Box, b: Box) -> float:
+    ix1, iy1 = max(a.x, b.x), max(a.y, b.y)
+    ix2, iy2 = min(a.x2, b.x2), min(a.y2, b.y2)
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    if inter <= 0.0:
+        return 0.0
+    union = max(1e-6, a.w * a.h + b.w * b.h - inter)
+    return inter / union
+
+
+def _merge_manual_edits(old_blocks: list[Block], new_blocks: list[Block]) -> list[Block]:
+    """Перенести ручные правки и ручные блоки со старой частичной страницы на новый набор блоков."""
+    used: set[int] = set()
+    extras: list[Block] = []
+    for old in old_blocks:
+        if old.manual:
+            extras.append(old)
+            continue
+        best_idx = -1
+        best_score = 0.0
+        old_src = old.source.strip()
+        for i, blk in enumerate(new_blocks):
+            if i in used:
+                continue
+            iou = _box_iou(old.box, blk.box)
+            same_src = bool(old_src and old_src == blk.source.strip())
+            score = iou + (0.5 if same_src else 0.0)
+            if (iou >= 0.4 or same_src) and score > best_score:
+                best_score = score
+                best_idx = i
+        if best_idx >= 0:
+            used.add(best_idx)
+            dst = new_blocks[best_idx]
+            if old.translation:
+                dst.translation = old.translation
+            dst.enabled = old.enabled
+            dst.size = old.size
+            dst.color = old.color
+            dst.outline = old.outline
+            dst.font = old.font
+            dst.clean = old.clean
+            dst.area = old.area
+    return new_blocks + extras
+
+
 def prepare_page(pipeline: Pipeline, project: Project, page: Page, retranslate: bool = False,
                  reset: bool = False, checkpoint=None) -> None:
     """Найти текст на странице (если ещё не искали) и перевести. Картинку не рисует.
@@ -179,14 +224,17 @@ def prepare_page(pipeline: Pipeline, project: Project, page: Page, retranslate: 
     check = checkpoint or _nothing
     vmode = pipeline._vision_mode()
     pil_img: Image.Image | None = None
-    if vmode == vision.VISION_FULL and (page.status == "new" or not page.blocks or retranslate or reset):
+    if vmode == vision.VISION_FULL and (page.status == "new" or not page.blocks or page.partial or retranslate or reset):
         check()
         arr = load_image(project.image_path(page))
-        res = pipeline.process(Image.fromarray(arr), translate=True, screen=False, force=retranslate or reset)
+        res = pipeline.process(Image.fromarray(arr), translate=True, screen=False,
+                               force=retranslate or reset or page.partial)
         del arr
         check()
         if res.error and page.blocks:
             page.error, page.status = res.error, "error"
+            if res.truncated:
+                page.partial = True
             return
         blocks = []
         for b in res.bubbles:
@@ -195,11 +243,14 @@ def prepare_page(pipeline: Pipeline, project: Project, page: Page, retranslate: 
             blk.translation = b.translation
             blk.enabled = bool(b.translation or b.text.strip())
             blocks.append(blk)
+        if page.partial and page.blocks and not reset:
+            blocks = _merge_manual_edits(page.blocks, blocks)
         page.blocks = blocks
         page.error = res.error
-        page.status = "error" if page.error else "done"
+        page.partial = bool(res.truncated)
+        page.status = "error" if (page.error or page.partial) else "done"
         return
-    if page.status == "new" or not page.blocks:
+    if page.status == "new" or not page.blocks or page.partial:
         check()
         arr = load_image(project.image_path(page))
         blocks = detect(pipeline, arr, checkpoint)
@@ -207,6 +258,8 @@ def prepare_page(pipeline: Pipeline, project: Project, page: Page, retranslate: 
             pil_img = Image.fromarray(arr)
         del arr
         check()
+        if page.partial and page.blocks and not reset:
+            blocks = _merge_manual_edits(page.blocks, blocks)
         page.blocks = blocks
     elif vmode == vision.VISION_CONTEXT:
         pil_img = Image.fromarray(load_image(project.image_path(page)))
@@ -215,7 +268,9 @@ def prepare_page(pipeline: Pipeline, project: Project, page: Page, retranslate: 
         for b in page.blocks:
             b.translation = ""
     page.error = translate(pipeline, page.blocks, force=retranslate, image=pil_img)
-    page.status = "error" if page.error else "done"
+    if not page.error:
+        page.partial = False
+    page.status = "error" if (page.error or page.partial) else "done"
 
 
 def process_page(pipeline: Pipeline, project: Project, page: Page, retranslate: bool = False,

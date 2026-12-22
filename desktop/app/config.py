@@ -227,12 +227,18 @@ def _dpapi_encrypt(plain: str) -> str:
         return plain
 
 
-def _dpapi_decrypt(stored: str) -> str:
-    """Расшифровать API-ключ из формата dpapi:<base64> (обычный текст возвращается как есть)."""
-    if not isinstance(stored, str) or not stored.startswith(_DPAPI_PREFIX):
-        return stored if isinstance(stored, str) else ""
-    if sys.platform != "win32":
+def _dpapi_decrypt(stored: str) -> str | None:
+    """Расшифровать API-ключ из формата dpapi:<base64>.
+
+    Возвращает None при сбое расшифровки (например, конфиг перенесли на другой ПК/пользователя),
+    чтобы Config.save() не затёр исходный шифротекст пустой строкой.
+    """
+    if not isinstance(stored, str):
         return ""
+    if not stored.startswith(_DPAPI_PREFIX):
+        return stored
+    if sys.platform != "win32":
+        return None
     try:
         import ctypes
         from ctypes import wintypes
@@ -255,23 +261,28 @@ def _dpapi_decrypt(stored: str) -> str:
         in_blob = _DataBlob(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
         out_blob = _DataBlob()
         if not crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0x1, ctypes.byref(out_blob)):
-            return ""
+            return None
         try:
             plain = ctypes.string_at(out_blob.pbData, out_blob.cbData)
         finally:
             kernel32.LocalFree(out_blob.pbData)
         return plain.decode("utf-8", errors="replace")
     except Exception:  # noqa: BLE001
-        return ""
+        return None
 
 
-def _decrypt_secrets(cfg: dict) -> bool:
-    """Расшифровать ключи в памяти; возвращает True, если на диске были старые открытые ключи."""
+def _decrypt_secrets(cfg: dict, undecrypted: dict[tuple[str, str], str]) -> bool:
+    """Расшифровать ключи в памяти; возвращает True, если на диске были старые открытые ключи.
+
+    Если ключ не удалось расшифровать, в память кладётся пустая строка, а исходный шифротекст
+    сохраняется в undecrypted, чтобы не потерять его при последующих Config.save().
+    """
     had_plain = False
+    undecrypted.clear()
     tors = cfg.get("translators")
     if not isinstance(tors, dict):
         return False
-    for entry in tors.values():
+    for tor_name, entry in tors.items():
         if not isinstance(entry, dict):
             continue
         for key in _SECRET_FIELDS:
@@ -279,24 +290,33 @@ def _decrypt_secrets(cfg: dict) -> bool:
             if not isinstance(val, str) or not val:
                 continue
             if val.startswith(_DPAPI_PREFIX):
-                entry[key] = _dpapi_decrypt(val)
+                plain = _dpapi_decrypt(val)
+                if plain is None:
+                    undecrypted[(tor_name, key)] = val
+                    entry[key] = ""
+                else:
+                    entry[key] = plain
             else:
                 had_plain = True
     return had_plain
 
 
-def _encrypt_secrets_copy(cfg: dict) -> dict:
+def _encrypt_secrets_copy(cfg: dict, undecrypted: dict[tuple[str, str], str]) -> dict:
     """Вернуть копию настроек с зашифрованными API-ключами для записи на диск."""
     out = copy.deepcopy(cfg)
     tors = out.get("translators")
     if isinstance(tors, dict):
-        for entry in tors.values():
+        for tor_name, entry in tors.items():
             if not isinstance(entry, dict):
                 continue
             for key in _SECRET_FIELDS:
                 val = entry.get(key)
                 if isinstance(val, str) and val:
                     entry[key] = _dpapi_encrypt(val)
+                    undecrypted.pop((tor_name, key), None)
+                elif (tor_name, key) in undecrypted:
+                    # Пользователь не вводил новый ключ — сохраняем исходный шифротекст на диск
+                    entry[key] = undecrypted[(tor_name, key)]
     return out
 
 
@@ -307,6 +327,7 @@ class Config(dict):
         super().__init__()
         self.path = path
         self._save_lock = threading.Lock()
+        self._undecrypted: dict[tuple[str, str], str] = {}
         self.save_error = ""
         self.on_save_error = None
         self.load()
@@ -322,7 +343,7 @@ class Config(dict):
         self.clear()
         self.update(_merge(DEFAULTS, data))
         _migrate(self)
-        had_plain = _decrypt_secrets(self)
+        had_plain = _decrypt_secrets(self, self._undecrypted)
         if existed and had_plain and sys.platform == "win32":
             self.save()
 
@@ -336,7 +357,7 @@ class Config(dict):
         try:
             with self._save_lock:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                payload = json.dumps(_encrypt_secrets_copy(dict(self)), ensure_ascii=False, indent=2)
+                payload = json.dumps(_encrypt_secrets_copy(dict(self), self._undecrypted), ensure_ascii=False, indent=2)
                 with tempfile.NamedTemporaryFile(
                     mode="w", encoding="utf-8", dir=self.path.parent,
                     prefix=self.path.stem + ".", suffix=".tmp", delete=False,
