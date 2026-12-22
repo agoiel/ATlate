@@ -262,6 +262,10 @@ EN: dict[str, str] = {
     "Укажите адрес сервера и модель в настройках.": "Enter the server address and the model in the settings.",
     "Сервер вернул неожиданный ответ.": "The server returned an unexpected response.",
     "Сервер вернул пустой ответ.": "The server returned an empty response.",
+    "Нельзя отправлять API-ключ по незащищённому HTTP на внешний сервер. Используйте https://.":
+        "Refusing to send an API key over unencrypted HTTP to an external server. Use https://.",
+    "Ответ ИИ оборвался — показана только часть облаков. Попробуйте ещё раз.":
+        "The AI reply was cut off — only some bubbles are shown. Please try again.",
     "Claude: укажите API-ключ в настройках (platform.claude.com).":
         "Claude: enter the API key in the settings (platform.claude.com).",
     "Claude: неожиданный ответ сервера.": "Claude: unexpected server response.",

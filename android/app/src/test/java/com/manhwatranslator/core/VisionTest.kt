@@ -184,5 +184,15 @@ class VisionTest {
         assertEquals(2, items.size)
         assertEquals("Привет", items[0].tr)
         assertEquals("Мир", items[1].tr)
+
+        val meta = Vision.parseFullJsonWithMeta(raw)
+        assertTrue(meta.salvaged)
+
+        val req = TranslateRequest(
+            texts = emptyList(), src = Languages.src("ko"), tgt = Languages.tgt("ru"),
+            imageJpeg = byteArrayOf(1, 2, 3), visionMode = Vision.FULL,
+        )
+        LlmPrompt.inParts(req, "Test") { raw to true }
+        assertTrue(req.visionTruncated)
     }
 }

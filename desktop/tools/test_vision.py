@@ -28,7 +28,7 @@ if hasattr(sys.stdout, "reconfigure"):
 out = Path(sys.argv[1] if len(sys.argv) > 1 else "out")
 out.mkdir(parents=True, exist_ok=True)
 
-from app import vision  # noqa: E402
+from app import titles, vision  # noqa: E402
 from app.config import Config  # noqa: E402
 from app.models import Box, Bubble, TextLine  # noqa: E402
 from app.pipeline import Pipeline  # noqa: E402
@@ -36,7 +36,7 @@ from app.studio import engine as studio_engine  # noqa: E402
 from app.studio.project import Project  # noqa: E402
 from app.translators.base import TranslateError, TranslateRequest  # noqa: E402
 from app.translators.llm import (ClaudeTranslator, GeminiTranslator, OpenAICompatTranslator,  # noqa: E402
-                                 build_messages, parse_full_vision)
+                                 build_messages, is_local_http_url, parse_full_vision)
 
 rows: list[tuple[bool, str]] = []
 
@@ -362,6 +362,153 @@ def test_salvage_and_openai_and_studio_retranslate() -> None:
     pipe.close()
 
 
+def test_audit_pass2_fixes_and_security() -> None:
+    tmp = Path(tempfile.mkdtemp())
+
+    # 1. Студия Full Vision: неудачный retranslate НЕ стирает существующие блоки и ручные правки
+    cfg = Config(tmp / "cfg1.json")
+    cfg.update(source_lang="ja", target_lang="ru", translator="gemini", vision_mode="full")
+    cfg["translators"]["gemini"]["api_key"] = "test-key"
+    mode = ["ok"]
+
+    class FlakyVisionLLM:
+        uses_llm = True
+        title = "FlakyVision"
+
+        def translate(self, req: TranslateRequest) -> list[str]:
+            if mode[0] == "fail":
+                raise TranslateError("network down")
+            req.vision_items = [{"box": [100, 100, 300, 500], "orig": "行くぞ", "tr": "Пошли!", "sfx": False}]
+            return ["Пошли!"]
+
+    pipe = Pipeline(cfg)
+    pipe._translator = FlakyVisionLLM()
+    pipe._translator_key = "gemini"
+    chap = tmp / "chap_keep"
+    chap.mkdir()
+    Image.new("RGB", (400, 600), (245, 245, 245)).save(chap / "01.png")
+    proj = Project.open(chap)
+    studio_engine.prepare_page(pipe, proj, proj.pages[0])
+    proj.pages[0].blocks[0].translation = "Ручная правка"
+    mode[0] = "fail"
+    studio_engine.prepare_page(pipe, proj, proj.pages[0], retranslate=True)
+    check("Studio Full Vision: ошибка при retranslate сохраняет прежние блоки и ручные правки",
+          proj.pages[0].status == "error" and len(proj.pages[0].blocks) == 1
+          and proj.pages[0].blocks[0].translation == "Ручная правка",
+          f"status={proj.pages[0].status} blocks={len(proj.pages[0].blocks)}")
+    pipe.close()
+
+    # 2. Частичный ответ Full Vision: предупреждение в error, НЕ кэшируется в _vision_cache, в Студии status='error'
+    cfg2 = Config(tmp / "cfg2.json")
+    cfg2.update(source_lang="ko", target_lang="ru", translator="gemini", vision_mode="full")
+    cfg2["translators"]["gemini"]["api_key"] = "test-key"
+    trunc_calls = [0]
+
+    class TruncatingGemini(GeminiTranslator):
+        def _ask_raw(self, req: TranslateRequest) -> tuple[str, bool]:
+            trunc_calls[0] += 1
+            return ('{"source_language": "ko", "items": ['
+                    '{"box": [10, 10, 100, 100], "orig": "안녕", "tr": "Привет", "sfx": false},'
+                    '{"box": [10, 200, 100, 300], "orig": "잘려'), True
+
+    pipe2 = Pipeline(cfg2)
+    pipe2._translator = TruncatingGemini({"api_key": "k"})
+    pipe2._translator_key = "gemini"
+    img_t = Image.new("RGB", (400, 600), (240, 240, 240))
+    r_first = pipe2.process(img_t, translate=True)
+    r_second = pipe2.process(img_t, translate=True)
+    check("Full Vision: оборванный ответ показывает предупреждение, сохраняет спасённые облака и не кэшируется",
+          bool(r_first.error) and len(r_first.bubbles) == 1 and r_first.bubbles[0].translation == "Привет"
+          and trunc_calls[0] == 2 and r_second.cache_hits == 0,
+          f"err={r_first.error!r} calls={trunc_calls[0]} hits={r_second.cache_hits}")
+
+    chap2 = tmp / "chap_trunc"
+    chap2.mkdir()
+    img_t.save(chap2 / "01.png")
+    proj2 = Project.open(chap2)
+    studio_engine.prepare_page(pipe2, proj2, proj2.pages[0])
+    check("Studio Full Vision: оборванная страница получает status='error', а не 'done'",
+          proj2.pages[0].status == "error" and bool(proj2.pages[0].error) and len(proj2.pages[0].blocks) == 1,
+          f"status={proj2.pages[0].status} err={proj2.pages[0].error!r}")
+    pipe2.close()
+
+    # 3. Переключение тайтла во время перевода: реплики уходят в исходный тайтл A, а не в тайтл B
+    old_titles_dir = titles.TITLES_DIR
+    try:
+        titles.TITLES_DIR = tmp / "titles_switch"
+        ta = titles.create("Тайтл A")
+        tb = titles.create("Тайтл B")
+        cfg3 = Config(tmp / "cfg3.json")
+        cfg3.update(source_lang="ja", target_lang="ru", translator="gemini",
+                    vision_mode="full", active_title=ta.id)
+        cfg3["translators"]["gemini"]["api_key"] = "test-key"
+
+        class SwitchingLLM:
+            uses_llm = True
+            title = "Switching"
+
+            def translate(self, req: TranslateRequest) -> list[str]:
+                # Имитируем переключение тайтла пользователем в середине перевода
+                cfg3["active_title"] = tb.id
+                req.vision_items = [{"box": [50, 50, 250, 250], "orig": "台詞A", "tr": "Реплика А", "sfx": False}]
+                return ["Реплика А"]
+
+        pipe3 = Pipeline(cfg3)
+        pipe3._translator = SwitchingLLM()
+        pipe3._translator_key = "gemini"
+        pipe3.process(Image.new("RGB", (400, 400), (245, 245, 245)), translate=True)
+        ta_after = titles.load(ta.id)
+        tb_after = titles.load(tb.id)
+        check("Pipeline: смена active_title во время перевода сохраняет реплики в исходный тайтл",
+              ta_after is not None and tb_after is not None
+              and len(ta_after.history) == 1 and ta_after.history[0][1] == "Реплика А"
+              and len(tb_after.history) == 0,
+              f"A={list(ta_after.history) if ta_after else None} B={list(tb_after.history) if tb_after else None}")
+        pipe3.close()
+    finally:
+        titles.TITLES_DIR = old_titles_dir
+
+    # 4. Защита API-ключа при http:// на внешний сервер (но разрешён localhost / LAN / https://)
+    check("is_local_http_url: различает https, локальный/LAN http и внешний http",
+          is_local_http_url("https://api.openai.com/v1")
+          and is_local_http_url("http://localhost:11434/v1")
+          and is_local_http_url("http://127.0.0.1:1234/v1")
+          and is_local_http_url("http://192.168.1.50:11434/v1")
+          and not is_local_http_url("http://api.openai.com/v1")
+          and not is_local_http_url("http://8.8.8.8:8080/v1"))
+    oa_http = OpenAICompatTranslator({"base_url": "http://api.example.com/v1", "api_key": "sk-secret", "model": "m"})
+    blocked_http = False
+    try:
+        oa_http._ask_raw(TranslateRequest(texts=["Hi"], src="en", tgt="ru"))
+    except TranslateError:
+        blocked_http = True
+    check("OpenAICompatTranslator: блокирует отправку API-ключа по внешнему http://", blocked_http)
+
+    # 5. Шифрование API-ключей в config.json через Windows DPAPI и автомиграция старого открытого ключа
+    if sys.platform == "win32":
+        cpath = tmp / "secret_cfg.json"
+        c = Config(cpath)
+        c["translators"]["gemini"]["api_key"] = "AIza-super-secret-123"
+        c["translators"]["papago"]["client_secret"] = "papago-secret-456"
+        c.save()
+        raw_disk = cpath.read_text(encoding="utf-8")
+        c_reloaded = Config(cpath)
+        check("Config DPAPI: API-ключи шифруются на диске и прозрачно расшифровываются при загрузке",
+              "AIza-super-secret-123" not in raw_disk
+              and "papago-secret-456" not in raw_disk
+              and "dpapi:" in raw_disk
+              and c_reloaded["translators"]["gemini"]["api_key"] == "AIza-super-secret-123"
+              and c_reloaded["translators"]["papago"]["client_secret"] == "papago-secret-456")
+
+        legacy_path = tmp / "legacy_cfg.json"
+        legacy_path.write_text(json.dumps({"translators": {"claude": {"api_key": "sk-ant-legacy"}}}), encoding="utf-8")
+        c_leg = Config(legacy_path)
+        migrated_disk = legacy_path.read_text(encoding="utf-8")
+        check("Config DPAPI: старый открытый ключ автомигрируется в зашифрованный вид",
+              c_leg["translators"]["claude"]["api_key"] == "sk-ant-legacy"
+              and "sk-ant-legacy" not in migrated_disk and "dpapi:" in migrated_disk)
+
+
 def main() -> int:
     test_image_prep_and_tiling()
     test_parse_and_dedupe()
@@ -370,6 +517,7 @@ def main() -> int:
     test_dhash_cache_and_live_toggle()
     test_snap_to_bubble()
     test_salvage_and_openai_and_studio_retranslate()
+    test_audit_pass2_fixes_and_security()
     failed = [r for r in rows if not r[0]]
     print(f"failed: {len(failed)}")
     return 1 if failed else 0

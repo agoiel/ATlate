@@ -60,6 +60,7 @@ class TranslateRequest:
     terms: list[dict] = field(default_factory=list)   # новые имена и термины от ИИ-переводчика
     vision_items: list[dict] = field(default_factory=list)  # найденные облака в режиме "full"
     vision_fallback: bool = False         # модель не поддержала картинку — перевели текстом
+    vision_truncated: bool = False        # ответ Full Vision оборвался (показана только часть облаков)
 
 
 class Translator:

@@ -185,6 +185,9 @@ def prepare_page(pipeline: Pipeline, project: Project, page: Page, retranslate: 
         res = pipeline.process(Image.fromarray(arr), translate=True, screen=False, force=retranslate or reset)
         del arr
         check()
+        if res.error and page.blocks:
+            page.error, page.status = res.error, "error"
+            return
         blocks = []
         for b in res.bubbles:
             blk = Block.new(b.box, lines=[ln.box for ln in b.lines], source=b.text,

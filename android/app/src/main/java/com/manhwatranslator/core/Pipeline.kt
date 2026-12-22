@@ -32,6 +32,7 @@ class Pipeline(private val ctx: Context) {
         visionCache.clear()
         history.clear()
         loadedTitle = null
+        loadedStamp = 0L
         autoOk = false
     }
 
@@ -76,10 +77,10 @@ class Pipeline(private val ctx: Context) {
     }
 
     /** Подгрузить контекст активного тайтла, если он сменился или изменился на диске. */
-    private fun syncTitle(s: Settings) {
+    private fun syncTitle(s: Settings): String {
         val id = s.activeTitle
         val stamp = if (id.isBlank()) 0L else TitleStore.file(ctx, id).lastModified()
-        if (id == loadedTitle && stamp == loadedStamp) return
+        if (id == loadedTitle && stamp == loadedStamp) return id
         cache.clear()
         visionCache.clear()
         history.clear()
@@ -90,10 +91,10 @@ class Pipeline(private val ctx: Context) {
         }
         loadedTitle = id
         loadedStamp = stamp
+        return id
     }
 
-    private fun persistTitle(s: Settings) {
-        val id = s.activeTitle
+    private fun persistTitle(id: String) {
         if (id.isBlank()) return
         synchronized(TitleStore.lock) {
             val t = TitleStore.load(ctx, id) ?: return
@@ -119,7 +120,9 @@ class Pipeline(private val ctx: Context) {
                 cache.clear()
                 cache.putAll(t.cache)
             }
-            loadedStamp = TitleStore.file(ctx, id).lastModified()
+            if (id == loadedTitle) {
+                loadedStamp = TitleStore.file(ctx, id).lastModified()
+            }
         }
     }
 
@@ -134,7 +137,7 @@ class Pipeline(private val ctx: Context) {
         val tgt = Languages.tgt(s.targetLang)
         val screen = s.contentMode == "screen"
         val t0 = System.currentTimeMillis()
-        syncTitle(s)
+        val titleId = syncTitle(s)
         var detected = ""
 
         if (isBlank(bitmap)) {
@@ -143,7 +146,7 @@ class Pipeline(private val ctx: Context) {
         val activeTor = Translators.create(s)
         val vmode = Vision.effectiveMode(s.visionMode, activeTor.usesLlm, live, s.visionInLive)
         if (translate && vmode == Vision.FULL) {
-            return processFullVision(bitmap, s, activeTor, src, tgt, screen, timings, t0)
+            return processFullVision(bitmap, s, activeTor, src, tgt, screen, timings, t0, titleId)
         }
         val ocrRes = try {
             if (s.autoLang) {
@@ -211,7 +214,7 @@ class Pipeline(private val ctx: Context) {
             } catch (e: Exception) {
                 error = trf("Ошибка перевода: %s", e.message)
             }
-            persistTitle(s)
+            persistTitle(titleId)
         }
         timings.mark(tr("перевод"))
         return PageResult(bubbles, error, hits, t1 - t0, System.currentTimeMillis() - t1, lines.size, stats,
@@ -287,6 +290,7 @@ class Pipeline(private val ctx: Context) {
         screen: Boolean,
         timings: Timings,
         t0: Long,
+        titleId: String,
     ): PageResult {
         val glossFile = s.glossary
         val glossary = glossFile.takeIf { it.isNotBlank() }?.let { GlossaryStore.load(ctx, it) }?.takeIf { it.fits(s.targetLang) }
@@ -311,6 +315,7 @@ class Pipeline(private val ctx: Context) {
         val ranges = Vision.sliceRanges(bitmap.width, bitmap.height)
 
         var error = ""
+        var truncated = false
         glossaryAdded = 0
         lastDetected = ""
         fallbackNote = ""
@@ -332,6 +337,7 @@ class Pipeline(private val ctx: Context) {
                     imageJpeg = jpeg, visionMode = Vision.FULL, skipSfx = skipSfx,
                 )
                 tor.translate(req)
+                if (req.visionTruncated) truncated = true
                 if (req.detected.isNotBlank()) lastDetected = req.detected
                 if (req.terms.isNotEmpty()) allTerms.addAll(req.terms)
                 val tileBubbles = Vision.parseBoxes(
@@ -345,8 +351,11 @@ class Pipeline(private val ctx: Context) {
         } catch (e: Exception) {
             error = trf("Ошибка перевода: %s", e.message)
         }
+        if (error.isEmpty() && truncated) {
+            error = tr("Ответ ИИ оборвался — показана только часть облаков. Попробуйте ещё раз.")
+        }
         val bubbles = Vision.dedupeBubbles(allBubbles)
-        if (error.isEmpty()) {
+        if (error.isEmpty() && !truncated) {
             visionCache.put(frameHash, scope, bubbles)
         }
         if (collect && allTerms.isNotEmpty()) {
@@ -366,7 +375,7 @@ class Pipeline(private val ctx: Context) {
                 while (history.size > Title.MAX_HISTORY) history.removeFirst()
             }
         }
-        persistTitle(s)
+        persistTitle(titleId)
         timings.mark("Vision")
         val elapsed = System.currentTimeMillis() - t0
         val debug = DebugInfo(emptyList(), timings.stages(), timings.totalMs(), 1, MergeStats(),

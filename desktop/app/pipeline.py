@@ -109,12 +109,12 @@ class Pipeline:
         self._title_mtime = 0.0
         self.reset_auto()
 
-    def _sync_title(self) -> None:
+    def _sync_title(self) -> str:
         """Подгрузить контекст активного тайтла, если тайтл сменился или обновился на диске (например, после синхронизации)."""
         tid = self.cfg.get("active_title") or ""
         mtime = titles.mtime(tid)
         if tid == self._title_id and mtime == self._title_mtime:
-            return
+            return tid
         self.cache.clear()
         self._vision_cache.clear()
         self.history.clear()
@@ -124,9 +124,11 @@ class Pipeline:
             self.history.extend(t.history)
         self._title_id = tid
         self._title_mtime = titles.mtime(tid)
+        return tid
 
-    def _persist_title(self) -> None:
-        tid = self.cfg.get("active_title") or ""
+    def _persist_title(self, tid: str | None = None) -> None:
+        if tid is None:
+            tid = self._title_id if self._title_id is not None else (self.cfg.get("active_title") or "")
         if not tid:
             return
         with titles.LOCK:
@@ -152,7 +154,8 @@ class Pipeline:
                 t.cache.clear()
                 t.cache.update(self.cache)
             titles.save(t)
-            self._title_mtime = titles.mtime(tid)
+            if tid == self._title_id:
+                self._title_mtime = titles.mtime(tid)
 
     def reload(self) -> None:
         """Перечитать настройки (после окна настроек)."""
@@ -418,7 +421,8 @@ class Pipeline:
             self._vision_cache.popitem(last=False)
 
     def _process_full_vision(self, image: Image.Image, result: PageResult, watch: _Stopwatch,
-                             screen: bool, t0: float, force: bool = False) -> PageResult:
+                             screen: bool, t0: float, force: bool = False,
+                             title_id: str | None = None) -> PageResult:
         cfg = self.cfg
         src_code = cfg["source_lang"]
         tor = self.translator
@@ -459,6 +463,7 @@ class Pipeline:
         self.glossary_added, self.last_detected, self.fallback_note = 0, "", ""
         all_bubbles = []
         all_terms: list[dict] = []
+        truncated = False
         try:
             for y_off, tile in tiles:
                 jpeg = vision.prepare_full_image(tile, max_side=max_side)
@@ -469,6 +474,8 @@ class Pipeline:
                     image_jpeg=jpeg, vision_mode=vision.VISION_FULL, skip_sfx=skip_sfx,
                 )
                 tor.translate(req)
+                if req.vision_truncated:
+                    truncated = True
                 if req.detected:
                     self.last_detected = req.detected
                 if req.terms:
@@ -481,16 +488,19 @@ class Pipeline:
         except TranslateError as e:
             result.error = str(e)
 
+        if truncated and not result.error:
+            result.error = tr("Ответ ИИ оборвался — показана только часть облаков. Попробуйте ещё раз.")
+
         result.bubbles = vision.dedupe_bubbles(all_bubbles)
         result.line_count = len(result.bubbles)
-        if not result.error:
+        if not result.error and not truncated:
             self._vision_cache_put(frame_hash, scope, result.bubbles)
         if collect and all_terms:
             self._grow_glossary(glossary, all_terms, [b.text for b in result.bubbles], cfg["target_lang"])
         for b in result.bubbles:
             if b.translation:
                 self.history.append((b.text, b.translation))
-        self._persist_title()
+        self._persist_title(title_id)
         result.glossary_added = self.glossary_added
         result.source_detected = self.last_detected
         result.fallback = self.fallback_note
@@ -515,10 +525,10 @@ class Pipeline:
             screen = cfg.get("content_mode") == "screen"
         t0 = time.perf_counter()
         watch = _Stopwatch()
-        self._sync_title()
+        title_id = self._sync_title()
 
         if translate and self._vision_mode(live=live) == vision.VISION_FULL:
-            return self._process_full_vision(image, result, watch, screen, t0, force=force)
+            return self._process_full_vision(image, result, watch, screen, t0, force=force, title_id=title_id)
 
         note = ""
         try:
@@ -601,7 +611,7 @@ class Pipeline:
                     self._translate(group, code, image=image, live=live)
             except TranslateError as e:
                 result.error = str(e)
-            self._persist_title()
+            self._persist_title(title_id)
             result.glossary_added = self.glossary_added
             result.source_detected = self.last_detected
             result.fallback = self.fallback_note

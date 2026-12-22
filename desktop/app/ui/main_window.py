@@ -1582,7 +1582,6 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
             self._fill_titles()
             self._fill_voice_glossaries()
             self.pipeline.reload()
-            self.pipeline.reset_session()
 
         SyncDialog(self, on_changed=on_changed).exec()
 

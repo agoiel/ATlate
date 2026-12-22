@@ -242,8 +242,21 @@ object Vision {
         }
     }
 
+    data class FullJsonResult(
+        val items: List<VisionItem>,
+        val detected: String,
+        val terms: List<GlossaryEntry>,
+        val salvaged: Boolean = false,
+    )
+
     /** Разобрать JSON-ответ Full Vision → (items, detectedLang, terms). */
     fun parseFullJson(raw: String): Triple<List<VisionItem>, String, List<GlossaryEntry>> {
+        val r = parseFullJsonWithMeta(raw)
+        return Triple(r.items, r.detected, r.terms)
+    }
+
+    /** Разобрать JSON-ответ Full Vision с признаком того, что JSON был оборван и спасён частично. */
+    fun parseFullJsonWithMeta(raw: String): FullJsonResult {
         var text = raw.trim().replace(Regex("^```(?:json)?|```$", RegexOption.MULTILINE), "").trim()
         fun parseRoot(t: String): Pair<JSONArray?, JSONObject?> =
             if (t.startsWith("[")) JSONArray(t) to null
@@ -270,8 +283,10 @@ object Vision {
             try { parseRoot(text) } catch (_: Exception) { null to null }
         }
         var salvagedDetected = ""
+        var wasSalvaged = false
         val resolvedArr = arr ?: salvageTruncatedJson(raw)?.let { (a, lang) ->
             salvagedDetected = lang
+            wasSalvaged = true
             a
         } ?: throw TranslateException(tr("ИИ вернул ответ не в формате JSON. Попробуйте ещё раз."))
 
@@ -302,7 +317,7 @@ object Vision {
             if (orig.isEmpty() && trText.isEmpty()) continue
             items.add(VisionItem(coords, orig, trText, it.optBoolean("sfx", false)))
         }
-        return Triple(items, detected, terms)
+        return FullJsonResult(items, detected, terms, salvaged = wasSalvaged)
     }
 
     /** Спасти уже закрытые объекты из оборванного JSON-массива Full Vision. */
