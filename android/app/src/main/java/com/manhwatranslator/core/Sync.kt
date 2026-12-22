@@ -520,6 +520,9 @@ object Sync {
 
     /** Выполнить двустороннюю синхронизацию по локальному Wi-Fi с сервером ПК. */
     fun syncOverWifi(ctx: Context, host: String, port: Int, token: String = "", pin: String = ""): SyncStats {
+        if (!Http.isLocalHost(host)) {
+            throw TranslateException(tr("Синхронизация по Wi-Fi разрешена только в локальной сети."))
+        }
         val local = exportBundle(ctx)
         val conn = URL("http://$host:$port/sync").openConnection() as HttpURLConnection
         try {

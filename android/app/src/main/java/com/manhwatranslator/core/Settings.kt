@@ -34,10 +34,10 @@ class Settings(ctx: Context) {
     /** manhwa — облака манхвы; screen — обычный текст на экране (статьи, игры, приложения) */
     var contentMode by str("content_mode", "manhwa")
 
-    var deeplKey by str("deepl_key", "")
-    var microsoftKey by str("ms_key", "")
+    var deeplKey by secret("deepl_key")
+    var microsoftKey by secret("ms_key")
     var microsoftRegion by str("ms_region", "global")
-    var geminiKey by str("gemini_key", "")
+    var geminiKey by secret("gemini_key")
     /** Модель Gemini. Старая модель по умолчанию (её отключил Google) заменяется на новую. */
     var geminiModel: String
         get() = p.getString("gemini_model", null)?.trim().let {
@@ -45,14 +45,14 @@ class Settings(ctx: Context) {
         }
         set(value) { p.edit().putString("gemini_model", value).apply() }
     var openaiUrl by str("openai_url", "https://api.openai.com/v1")
-    var openaiKey by str("openai_key", "")
+    var openaiKey by secret("openai_key")
     var openaiModel by str("openai_model", "gpt-4o-mini")
-    var yandexKey by str("yandex_key", "")
+    var yandexKey by secret("yandex_key")
     var yandexFolder by str("yandex_folder", "")
     var lingvaUrl by str("lingva_url", "https://lingva.ml")
     var papagoId by str("papago_id", "")
-    var papagoSecret by str("papago_secret", "")
-    var claudeKey by str("claude_key", "")
+    var papagoSecret by secret("papago_secret")
+    var claudeKey by secret("claude_key")
     var claudeModel by str("claude_model", "claude-haiku-5-5")
     /** Vision-режим для ИИ: off | context (Set-of-Mark) | full (ИИ вместо OCR) */
     var visionMode by str("vision_mode", Vision.OFF)
@@ -109,6 +109,24 @@ class Settings(ctx: Context) {
         override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = p.getString(key, def) ?: def
         override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) {
             p.edit().putString(key, value).apply()
+        }
+    }
+
+    /** API-ключ в SharedPreferences: хранится зашифрованным через Android Keystore (AES-256-GCM). */
+    private fun secret(key: String) = object : kotlin.properties.ReadWriteProperty<Any?, String> {
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): String {
+            val raw = p.getString(key, "") ?: ""
+            if (raw.isEmpty()) return ""
+            if (raw.startsWith(SecretStore.PREFIX)) return SecretStore.decrypt(raw)
+            // Автомиграция старого открытого ключа в зашифрованный вид
+            val enc = SecretStore.encrypt(raw)
+            if (enc != raw) p.edit().putString(key, enc).apply()
+            return raw
+        }
+
+        override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) {
+            val stored = if (value.isEmpty()) "" else SecretStore.encrypt(value)
+            p.edit().putString(key, stored).apply()
         }
     }
 

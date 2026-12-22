@@ -75,6 +75,9 @@ class OverlayService : Service() {
     private var menu: ButtonMenu? = null
     private var debugPanel: DebugPanel? = null
     private var busy = false
+    private var configGen = 0
+    private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
+    private val orientationRegions = HashMap<Int, Rect?>()
     private var lastSourceShown = ""        // какой язык, определённый переводчиком, уже показан
     private var shownResult: PageResult? = null   // перевод, который сейчас на экране (для «Копировать перевод»)
 
@@ -105,6 +108,7 @@ class OverlayService : Service() {
         settings = Settings(this)
         I18n.init(this)
         pipeline = Pipeline(this)
+        lastOrientation = resources.configuration.orientation
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -169,12 +173,44 @@ class OverlayService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        configGen++
         if (!running) return
+        val oldW = capturer?.width ?: 0
+        val oldH = capturer?.height ?: 0
         capturer?.resize(this)
+        val newW = capturer?.width ?: resources.displayMetrics.widthPixels
+        val newH = capturer?.height ?: resources.displayMetrics.heightPixels
         clearTranslation()
+        busy = false
         liveShown = false
         prevThumb = null
         baseThumb = null
+
+        val orientChanged = newConfig.orientation != lastOrientation || (oldW > 0 && (newW != oldW || newH != oldH))
+        if (orientChanged) {
+            if (lastOrientation != Configuration.ORIENTATION_UNDEFINED) {
+                orientationRegions[lastOrientation] = settings.region?.let { Rect(it) }
+            }
+            lastOrientation = newConfig.orientation
+            if (orientationRegions.containsKey(newConfig.orientation)) {
+                settings.region = orientationRegions[newConfig.orientation]?.let { Rect(it) }
+            } else {
+                val r = settings.region
+                if (r != null && (r.right > newW || r.bottom > newH)) {
+                    settings.region = null
+                    if (liveOn) setLive(false)
+                    toast(tr("Экран повёрнут — выделите область для новой ориентации"))
+                }
+            }
+            val b = button
+            val bp = buttonParams
+            if (b != null && bp != null && newW > 0 && newH > 0) {
+                bp.x = bp.x.coerceIn(0, (newW - b.sizePx).coerceAtLeast(0))
+                bp.y = bp.y.coerceIn(0, (newH - b.sizePx).coerceAtLeast(0))
+                try { wm.updateViewLayout(b, bp) } catch (_: Exception) {}
+            }
+        }
+        updateButton()
     }
 
     override fun onDestroy() {
@@ -609,6 +645,7 @@ class OverlayService : Service() {
         val region = settings.region ?: return startSelection()
         val cap = capturer ?: return
         if (busy) return
+        val gen = configGen
         busy = true
         updateButton()
 
@@ -618,8 +655,10 @@ class OverlayService : Service() {
         debugWrap?.visibility = View.INVISIBLE
         clearTranslation()
         main.postDelayed({
-            if (!running) {
-                busy = false
+            if (!running || gen != configGen) {
+                if (gen == configGen) busy = false
+                button?.visibility = View.VISIBLE
+                debugWrap?.visibility = View.VISIBLE
                 return@postDelayed
             }
             val full = cap.capture()
@@ -650,11 +689,13 @@ class OverlayService : Service() {
                     PageResult(error = trf("Ошибка: %s", e.message))
                 }
                 crop.recycle()
-                main.post { if (running) showResult(res, r, fromLive) }
+                main.post { if (running && gen == configGen) showResult(res, r, fromLive) }
             }) {
                 crop.recycle()
-                busy = false
-                updateButton()
+                if (gen == configGen) {
+                    busy = false
+                    updateButton()
+                }
             }
         }, 220)
     }
@@ -753,6 +794,7 @@ class OverlayService : Service() {
         val region = settings.region ?: return
         val cap = capturer ?: return
         if (busy) return
+        val gen = configGen
         busy = true
         updateButton()
         button?.visibility = View.INVISIBLE
@@ -760,8 +802,10 @@ class OverlayService : Service() {
         clearTranslation()
         toast(tr("Сравниваю… это займёт несколько секунд"))
         main.postDelayed({
-            if (!running) {
-                busy = false
+            if (!running || gen != configGen) {
+                if (gen == configGen) busy = false
+                button?.visibility = View.VISIBLE
+                debugWrap?.visibility = View.VISIBLE
                 return@postDelayed
             }
             val full = cap.capture()
@@ -786,15 +830,17 @@ class OverlayService : Service() {
                 crop.recycle()
                 DevLog.append(this, text)
                 main.post {
-                    if (!running) return@post
+                    if (!running || gen != configGen) return@post
                     busy = false
                     updateButton()
                     showDebugPanel(text, r)
                 }
             }) {
                 crop.recycle()
-                busy = false
-                updateButton()
+                if (gen == configGen) {
+                    busy = false
+                    updateButton()
+                }
             }
         }, 220)
     }

@@ -35,6 +35,8 @@ class TranslateRequest(
     var visionItems: List<Vision.VisionItem> = emptyList()
     /** Модель не поддержала картинку — откатились на текстовый режим. */
     var visionFallback: Boolean = false
+    /** Ответ Full Vision оборвался (показана только часть облаков). */
+    var visionTruncated: Boolean = false
 }
 
 /** Код языка для сервиса; пустой — сервис этот язык не поддерживает. */
@@ -93,12 +95,62 @@ internal object Http {
     const val NO_CONNECTION = -1
     const val TIMEOUT = -2
 
+    private val secretHeaders = setOf(
+        "authorization", "x-api-key", "x-goog-api-key",
+        "ocp-apim-subscription-key", "x-ncp-apigw-api-key",
+    )
+
+    /** Хост относится к локальной машине или частной домашней/офисной сети (RFC1918/loopback/link-local). */
+    internal fun isLocalHost(host: String): Boolean {
+        val h = host.trim().lowercase().removePrefix("[").removeSuffix("]").substringBefore('%').trimEnd('.')
+        if (h.isEmpty()) return false
+        if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true
+        // IPv4
+        val parts = h.split('.')
+        if (parts.size == 4) {
+            val nums = parts.map { it.toIntOrNull() }
+            if (nums.all { it != null && it in 0..255 }) {
+                val a = nums[0]!!
+                val b = nums[1]!!
+                return a == 127 || a == 10 ||
+                    (a == 192 && b == 168) ||
+                    (a == 172 && b in 16..31) ||
+                    (a == 169 && b == 254)
+            }
+        }
+        // IPv6 loopback / ULA (fc00::/7) / link-local (fe80::/10)
+        if (':' in h) {
+            if (h == "::1" || h == "0:0:0:0:0:0:0:1") return true
+            val first = h.substringBefore(':').toIntOrNull(16)
+            if (first != null) {
+                if ((first and 0xFE00) == 0xFC00) return true
+                if ((first and 0xFFC0) == 0xFE80) return true
+            }
+        }
+        return false
+    }
+
+    /** Запрещаем открытый http:// для внешних серверов (и особенно отправку API-ключей по http://). */
+    internal fun checkUrlSecurity(url: String, headers: Map<String, String> = emptyMap()) {
+        val parsed = try { URL(url) } catch (_: Exception) { return }
+        if (!parsed.protocol.equals("http", ignoreCase = true)) return
+        if (isLocalHost(parsed.host.orEmpty())) return
+        val hasSecret = headers.entries.any { (k, v) ->
+            v.isNotBlank() && k.lowercase() in secretHeaders
+        }
+        if (hasSecret) {
+            throw TranslateException(tr("Нельзя отправлять API-ключ по незащищённому HTTP на внешний сервер. Используйте https://."))
+        }
+        throw TranslateException(tr("Открытый HTTP разрешён только для локальной сети. Используйте https://."))
+    }
+
     /**
      * Запрос с повторами при временных сбоях. Раньше повторялся только ответ «слишком много
      * запросов», а перегрузка сервиса или оборванное соединение сразу давали ошибку на всю страницу.
      */
     fun call(url: String, method: String = "GET", headers: Map<String, String> = emptyMap(),
              body: String? = null, title: String): String {
+        checkUrlSecurity(url, headers)
         var attempt = 1
         while (true) {
             try {
@@ -421,13 +473,15 @@ ${extra(req)}- Answer ONLY with JSON: ${answer(req)} — exactly ${req.texts.siz
         req.terms = emptyList()
         req.visionItems = emptyList()
         req.visionFallback = false
+        req.visionTruncated = false
         if (isFullVision(req)) {
-            val (raw, _) = ask(req)
-            val (items, detected, terms) = Vision.parseFullJson(raw)
-            req.visionItems = items
-            if (detected.isNotBlank()) req.detected = detected
-            req.terms = terms
-            return items.map { it.tr }
+            val (raw, truncated) = ask(req)
+            val parsed = Vision.parseFullJsonWithMeta(raw)
+            req.visionItems = parsed.items
+            if (parsed.detected.isNotBlank()) req.detected = parsed.detected
+            req.terms = parsed.terms
+            req.visionTruncated = truncated || parsed.salvaged
+            return parsed.items.map { it.tr }
         }
         return split(req, req, title, 0, ask)
     }

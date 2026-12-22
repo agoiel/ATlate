@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import os
@@ -185,6 +186,120 @@ def _merge(base: dict, override: dict) -> dict:
     return out
 
 
+_SECRET_FIELDS = ("api_key", "client_secret")
+_DPAPI_PREFIX = "dpapi:"
+
+
+def _dpapi_encrypt(plain: str) -> str:
+    """Зашифровать API-ключ через Windows DPAPI (привязано к текущему пользователю Windows)."""
+    if not plain or plain.startswith(_DPAPI_PREFIX) or sys.platform != "win32":
+        return plain
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _DataBlob(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        crypt32.CryptProtectData.argtypes = [
+            ctypes.POINTER(_DataBlob), wintypes.LPCWSTR, ctypes.POINTER(_DataBlob),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DataBlob),
+        ]
+        crypt32.CryptProtectData.restype = wintypes.BOOL
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+
+        raw = plain.encode("utf-8")
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        in_blob = _DataBlob(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        out_blob = _DataBlob()
+        # CRYPTPROTECT_UI_FORBIDDEN = 0x1
+        if not crypt32.CryptProtectData(ctypes.byref(in_blob), "ATlate", None, None, None, 0x1, ctypes.byref(out_blob)):
+            return plain
+        try:
+            cipher = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        finally:
+            kernel32.LocalFree(out_blob.pbData)
+        return _DPAPI_PREFIX + base64.b64encode(cipher).decode("ascii")
+    except Exception:  # noqa: BLE001
+        return plain
+
+
+def _dpapi_decrypt(stored: str) -> str:
+    """Расшифровать API-ключ из формата dpapi:<base64> (обычный текст возвращается как есть)."""
+    if not isinstance(stored, str) or not stored.startswith(_DPAPI_PREFIX):
+        return stored if isinstance(stored, str) else ""
+    if sys.platform != "win32":
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _DataBlob(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        crypt32.CryptUnprotectData.argtypes = [
+            ctypes.POINTER(_DataBlob), ctypes.POINTER(wintypes.LPWSTR), ctypes.POINTER(_DataBlob),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DataBlob),
+        ]
+        crypt32.CryptUnprotectData.restype = wintypes.BOOL
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+
+        raw = base64.b64decode(stored[len(_DPAPI_PREFIX):])
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        in_blob = _DataBlob(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        out_blob = _DataBlob()
+        if not crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0x1, ctypes.byref(out_blob)):
+            return ""
+        try:
+            plain = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        finally:
+            kernel32.LocalFree(out_blob.pbData)
+        return plain.decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _decrypt_secrets(cfg: dict) -> bool:
+    """Расшифровать ключи в памяти; возвращает True, если на диске были старые открытые ключи."""
+    had_plain = False
+    tors = cfg.get("translators")
+    if not isinstance(tors, dict):
+        return False
+    for entry in tors.values():
+        if not isinstance(entry, dict):
+            continue
+        for key in _SECRET_FIELDS:
+            val = entry.get(key)
+            if not isinstance(val, str) or not val:
+                continue
+            if val.startswith(_DPAPI_PREFIX):
+                entry[key] = _dpapi_decrypt(val)
+            else:
+                had_plain = True
+    return had_plain
+
+
+def _encrypt_secrets_copy(cfg: dict) -> dict:
+    """Вернуть копию настроек с зашифрованными API-ключами для записи на диск."""
+    out = copy.deepcopy(cfg)
+    tors = out.get("translators")
+    if isinstance(tors, dict):
+        for entry in tors.values():
+            if not isinstance(entry, dict):
+                continue
+            for key in _SECRET_FIELDS:
+                val = entry.get(key)
+                if isinstance(val, str) and val:
+                    entry[key] = _dpapi_encrypt(val)
+    return out
+
+
 class Config(dict):
     """Словарь настроек с загрузкой/сохранением."""
 
@@ -198,7 +313,8 @@ class Config(dict):
 
     def load(self) -> None:
         data = {}
-        if self.path.exists():
+        existed = self.path.exists()
+        if existed:
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
@@ -206,6 +322,9 @@ class Config(dict):
         self.clear()
         self.update(_merge(DEFAULTS, data))
         _migrate(self)
+        had_plain = _decrypt_secrets(self)
+        if existed and had_plain and sys.platform == "win32":
+            self.save()
 
     save_error = ""            # почему не удалось сохранить в последний раз (пусто — сохранилось)
     on_save_error = None       # кому сообщить, что сохранить не удалось (окно показывает это в строке состояния)
@@ -217,7 +336,7 @@ class Config(dict):
         try:
             with self._save_lock:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                payload = json.dumps(self, ensure_ascii=False, indent=2)
+                payload = json.dumps(_encrypt_secrets_copy(dict(self)), ensure_ascii=False, indent=2)
                 with tempfile.NamedTemporaryFile(
                     mode="w", encoding="utf-8", dir=self.path.parent,
                     prefix=self.path.stem + ".", suffix=".tmp", delete=False,

@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import ipaddress
 import json
 import re
+from urllib.parse import urlparse
 
 from .. import languages
 from ..config import GEMINI_MODEL
@@ -176,8 +178,8 @@ def _salvage_truncated_vision(raw: str) -> tuple[list[dict], str, list[dict]] | 
     return (items, detected, []) if items else None
 
 
-def parse_full_vision(raw: str) -> tuple[list[dict], str, list[dict]]:
-    """Разобрать ответ Full Vision → (items, detected_lang, terms)."""
+def _parse_full_vision(raw: str) -> tuple[list[dict], str, list[dict], bool]:
+    """Разобрать ответ Full Vision → (items, detected_lang, terms, salvaged)."""
     data = _load_json(raw)
     detected, terms = "", []
     if isinstance(data, dict):
@@ -195,9 +197,16 @@ def parse_full_vision(raw: str) -> tuple[list[dict], str, list[dict]]:
     if not isinstance(raw_items, list):
         salvaged = _salvage_truncated_vision(raw)
         if salvaged is not None:
-            return salvaged
+            s_items, s_detected, s_terms = salvaged
+            return s_items, s_detected, s_terms, True
         raise TranslateError(tr("ИИ вернул ответ не в формате JSON. Попробуйте ещё раз или смените модель."))
     items = [it for it in raw_items if isinstance(it, dict)]
+    return items, detected, terms, False
+
+
+def parse_full_vision(raw: str) -> tuple[list[dict], str, list[dict]]:
+    """Разобрать ответ Full Vision → (items, detected_lang, terms)."""
+    items, detected, terms, _ = _parse_full_vision(raw)
     return items, detected, terms
 
 
@@ -256,7 +265,7 @@ def _part(req: TranslateRequest, a: int, b: int) -> TranslateRequest:
     return dataclasses.replace(req, texts=req.texts[a:b],
                                anchored=req.anchored[a:b] if req.anchored else None,
                                image_jpeg=None, vision_mode="off",
-                               detected="", terms=[], vision_items=[], vision_fallback=False)
+                               detected="", terms=[], vision_items=[], vision_fallback=False, vision_truncated=False)
 
 
 class LLMTranslator(Translator):
@@ -272,13 +281,15 @@ class LLMTranslator(Translator):
     MAX_SPLIT = 3           # не больше трёх делений: 8 частей
 
     def translate(self, req: TranslateRequest) -> list[str]:
-        req.detected, req.terms, req.vision_items, req.vision_fallback = "", [], [], False
+        req.detected, req.terms, req.vision_items = "", [], []
+        req.vision_fallback, req.vision_truncated = False, False
         if req.image_jpeg and req.vision_mode == "full":
-            raw, _truncated = self._ask_raw(req)
-            items, detected, terms = parse_full_vision(raw)
+            raw, truncated = self._ask_raw(req)
+            items, detected, terms, salvaged = _parse_full_vision(raw)
             req.vision_items = items
             req.detected = detected
             req.terms = terms
+            req.vision_truncated = bool(truncated or salvaged)
             return [str(it.get("tr") or it.get("translation") or "").strip() for it in items]
         return self._split(req, req, 0)
 
@@ -364,6 +375,24 @@ class GeminiTranslator(LLMTranslator):
         return raw, cand.get("finishReason") == "MAX_TOKENS"
 
 
+def is_local_http_url(url: str) -> bool:
+    """Разрешён ли адрес для передачи ключа: любой https:// либо локальный/LAN http://."""
+    parsed = urlparse(url.strip())
+    scheme = (parsed.scheme or "").lower()
+    if scheme != "http":
+        return True
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
+        return ip.is_loopback or ip.is_private or ip.is_link_local
+    except ValueError:
+        return False
+
+
 class OpenAICompatTranslator(LLMTranslator):
     name = "openai"
     title = tr("OpenAI-совместимый")
@@ -376,6 +405,10 @@ class OpenAICompatTranslator(LLMTranslator):
         headers = {}
         key = self.settings.get("api_key", "").strip()
         if key:
+            if not is_local_http_url(base):
+                raise TranslateError(
+                    tr("Нельзя отправлять API-ключ по незащищённому HTTP на внешний сервер. Используйте https://.")
+                )
             headers["Authorization"] = f"Bearer {key}"
         system, user = build_messages(req)
         if req.image_jpeg:

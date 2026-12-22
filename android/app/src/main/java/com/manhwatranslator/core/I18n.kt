@@ -476,6 +476,11 @@ object I18n {
         "Не удалось загрузить файл синхронизации" to "Could not load sync file",
         "Синхронизировано: новых записей не было, ваши данные переданы." to "Synced: no new entries, your data was sent.",
         "Синхронизировано: +%s глоссариев, +%s терминов, +%s слов, +%s тайтлов" to "Synced: +%s glossaries, +%s terms, +%s words, +%s titles",
+        "Ответ ИИ оборвался — показана только часть облаков. Попробуйте ещё раз." to "The AI reply was cut off — only some bubbles are shown. Please try again.",
+        "Экран повёрнут — выделите область для новой ориентации" to "Screen rotated — select a region for the new orientation",
+        "Нельзя отправлять API-ключ по незащищённому HTTP на внешний сервер. Используйте https://." to "Refusing to send an API key over unencrypted HTTP to an external server. Use https://.",
+        "Открытый HTTP разрешён только для локальной сети. Используйте https://." to "Unencrypted HTTP is only allowed on the local network. Use https://.",
+        "Синхронизация по Wi-Fi разрешена только в локальной сети." to "Wi-Fi sync is only allowed on the local network.",
     )
 }
 
