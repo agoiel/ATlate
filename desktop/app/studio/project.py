@@ -105,15 +105,19 @@ class Page:
     blocks: list[Block] = field(default_factory=list)
     status: str = "new"            # new — не обработана, done — готова, error — ошибка
     error: str = ""
+    partial: bool = False          # ответ Full Vision оборвался — часть облаков могла не попасть на страницу
 
     def to_dict(self) -> dict:
-        return {"file": self.file, "status": self.status, "error": self.error,
-                "blocks": [b.to_dict() for b in self.blocks]}
+        d = {"file": self.file, "status": self.status, "error": self.error,
+             "blocks": [b.to_dict() for b in self.blocks]}
+        if self.partial:
+            d["partial"] = True
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "Page":
         return cls(d["file"], [Block.from_dict(b) for b in d.get("blocks", [])],
-                   d.get("status", "new"), d.get("error", ""))
+                   d.get("status", "new"), d.get("error", ""), bool(d.get("partial", False)))
 
 
 @dataclass
