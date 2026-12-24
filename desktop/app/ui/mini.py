@@ -108,8 +108,12 @@ class MiniPanel(QWidget):
         self._state = state
         self.collapse_delay = collapse_delay
         self.excluded = False
-        self.groups = [Group("translate", "play", "main"), Group("zone", "select", "zone_new"),
-                       Group("exit", "exit", "full")]
+        self.groups = [
+            Group("translate", "play", "main"),
+            Group("retranslate", "refresh", "retranslate"),
+            Group("zone", "select", "zone_new"),
+            Group("exit", "exit", "full"),
+        ]
         n = len(self.groups)
         self.full_h = W + n * (BTN + GAP) + 4
         self.ext = EXT          # запас окна по бокам; растёт, если вытянутая кнопка шире (крупный шрифт, масштаб)
@@ -370,10 +374,10 @@ class MiniPanel(QWidget):
             if st.get("live_mode"):
                 main = Item("main", tr("Пауза Live"), "pause", True) if st.get("live_on") \
                     else Item("main", tr("Включить Live"), "play", True)
-                mode = Item("mode", tr("Режим: Live"), "refresh")
+                mode = Item("mode", tr("Режим: Live"), "bolt")
             else:
                 main = Item("main", tr("Перевести"), "play", True)
-                mode = Item("mode", tr("Режим: Скриншот"), "refresh")
+                mode = Item("mode", tr("Режим: Скриншот"), "bolt")
             hide = Item("toggle", tr("Скрыть перевод"), "hide") if st.get("overlay_visible") \
                 else Item("toggle", tr("Показать перевод"), "eye")
             items = [main, mode, hide]
@@ -381,6 +385,9 @@ class MiniPanel(QWidget):
                 # только значок: с надписью кнопка вытягивалась бы шире окна панели
                 items.append(Item("copy", "", "copy", hint=tr("Копировать перевод")))
             return items
+        if group == "retranslate":
+            can = bool(st.get("has_region")) and not bool(st.get("busy"))
+            return [Item("retranslate", tr("Повторить перевод"), "refresh", True, enabled=can)]
         if group == "zone":
             has = bool(st.get("has_region"))
             return [Item("zone_new", tr("Новая"), "select", True),

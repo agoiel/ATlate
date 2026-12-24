@@ -378,12 +378,109 @@ def test_single() -> None:
     win.close()
 
 
+# ================================================================ повторный перевод (без кэша)
+def test_retranslate() -> None:
+    from PIL import Image
+
+    import app.ui.main_window as mw
+    from app.capture import Region
+    from app.models import Box, TextLine
+    from app.pipeline import Pipeline
+    from app.ui.main_window import MainWindow
+
+    # 1. Pipeline.process(force=True) в OCR-пути обходит self.cache и сбрасывает auto_ok
+    cfg = new_cfg()
+    cfg.update(source_lang="en", target_lang="ru", translator="google_free", auto_lang=True)
+    pipe = Pipeline(cfg)
+    calls = [0]
+
+    class CountingTr:
+        uses_llm = False
+        title = "Counting"
+
+        def translate(self, req):
+            calls[0] += 1
+            return [f"Перевод #{calls[0]}" for _ in req.texts]
+
+    pipe._translator = CountingTr()
+    pipe._translator_key = "google_free"
+    fake_line = TextLine(Box(20, 20, 120, 24), "Hello world")
+    pipe.recognize = lambda *a, **kw: ([fake_line], [], {}, 1)
+    pipe._recognize_auto = lambda image, lang, mode, live, res: (lang, ([fake_line], [], {}, 1))
+    img = Image.new("RGB", (300, 120), (250, 250, 250))
+
+    pipe._auto_ok = True
+    r1 = pipe.process(img, translate=True, force=False)
+    r2 = pipe.process(img, translate=True, force=False)
+    pipe._auto_ok = True
+    r3 = pipe.process(img, translate=True, force=True)
+    check("Pipeline.process(force=True): обходит текстовый кэш и заново переводит",
+          calls[0] == 2 and r1.cache_hits == 0 and r2.cache_hits == 1 and r3.cache_hits == 0
+          and r1.bubbles[0].translation == "Перевод #1"
+          and r2.bubbles[0].translation == "Перевод #1"
+          and r3.bubbles[0].translation == "Перевод #2"
+          and not pipe._auto_ok,
+          f"calls={calls[0]} hits={(r1.cache_hits, r2.cache_hits, r3.cache_hits)} tr3={r3.bubbles[0].translation!r}")
+    pipe.close()
+
+    # 2. Отдельная кнопка «Повторить» в главном окне и в компактной панели (в Shot и Live)
+    win = MainWindow(new_cfg())
+    win.show()
+    settle()
+    check("главное окно: отдельная кнопка «Повторить» выключена без области",
+          win.btn_retranslate.isVisible() and not win.btn_retranslate.isEnabled())
+    win.region = Region(win.screen().name(), 10, 10, 300, 200)
+    win.overlay.place(win.region)
+    win._refresh_status()
+    check("главное окно: кнопка «Повторить» активна с областью (Скриншот)",
+          win.btn_retranslate.isVisible() and win.btn_retranslate.isEnabled())
+
+    win._set_mode("live")
+    win.set_live(True)
+    settle()
+    check("главное окно: кнопка «Повторить» доступна и в режиме Live",
+          win.btn_retranslate.isVisible() and win.btn_retranslate.isEnabled())
+
+    win.enter_mini()
+    settle()
+    group_keys = [g.key for g in win.mini.groups]
+    rt_items = win.mini._items("retranslate")
+    check("компактная панель: отдельная кнопка «Повторить перевод» активна в Live",
+          "retranslate" in group_keys and len(rt_items) == 1
+          and rt_items[0].key == "retranslate" and rt_items[0].enabled,
+          f"groups={group_keys} items={[(it.key, it.enabled) for it in rt_items]}")
+
+    # 3. Вызов retranslate из компактной панели в активном Live запускает _run(live=False, force=True)
+    seen: list[tuple[bool, bool]] = []
+    real_grab = mw.grab_region
+    mw.grab_region = lambda region: (img, 1.0)
+    real_run = win._run
+    win._run = lambda image, k, token=None, live=False, force=False: seen.append((live, force))
+    win.overlay.user_hidden = True
+    win._dirty = True
+    win._mini_action("retranslate")
+    import time as _t
+    end = _t.time() + 0.4
+    while _t.time() < end and not seen:
+        app.processEvents()
+        _t.sleep(0.01)
+    mw.grab_region = real_grab
+    win._run = real_run
+    win.set_live(False)
+    check("retranslate в Live: запускает force=True, live=False, снимает скрытие и фиксирует кадр",
+          seen == [(False, True)] and not win.overlay.user_hidden
+          and not win._dirty and win._last_thumb is not None,
+          f"seen={seen} hidden={win.overlay.user_hidden} dirty={win._dirty}")
+    win.close()
+
+
 def main() -> int:
     test_updates()
     test_copy()
     test_history()
     test_profiles()
     test_single()
+    test_retranslate()
     failed = [r for r in rows if not r[0]]
     print(f"failed: {len(failed)}")
     return 1 if failed else 0

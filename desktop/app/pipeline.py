@@ -535,6 +535,8 @@ class Pipeline:
         try:
             mode = cfg.get("ocr_mode", "thorough")
             if cfg.get("auto_lang"):
+                if force:
+                    self._auto_ok = False
                 lang, (lines, passes, mstats, threads) = self._recognize_auto(image, lang, mode, live, result)
                 info = languages.src(lang)
                 note = self._auto_note
@@ -589,12 +591,12 @@ class Pipeline:
             result.debug = debug()
             return result
 
-        # Кэш: то, что уже переводили, не отправляем повторно
+        # Кэш: то, что уже переводили, не отправляем повторно (кроме ручного повтора force=True)
         todo = []
         for b in result.bubbles:
             if not b.translatable:
                 continue
-            hit = self.cache.get(self._cache_key(b.text))
+            hit = None if force else self.cache.get(self._cache_key(b.text))
             if hit is not None:
                 b.translation = hit
                 result.cache_hits += 1
