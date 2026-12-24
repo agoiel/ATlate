@@ -481,6 +481,7 @@ object I18n {
         "Нельзя отправлять API-ключ по незащищённому HTTP на внешний сервер. Используйте https://." to "Refusing to send an API key over unencrypted HTTP to an external server. Use https://.",
         "Открытый HTTP разрешён только для локальной сети. Используйте https://." to "Unencrypted HTTP is only allowed on the local network. Use https://.",
         "Синхронизация по Wi-Fi разрешена только в локальной сети." to "Wi-Fi sync is only allowed on the local network.",
+        "Повторить перевод" to "Retranslate",
     )
 }
 

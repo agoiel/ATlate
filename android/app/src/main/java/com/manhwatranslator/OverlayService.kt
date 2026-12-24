@@ -529,6 +529,7 @@ class OverlayService : Service() {
         if (menu != null || selectView != null) return
         val live = settings.translateMode == "live"
         val items = ArrayList<Pair<String, () -> Unit>>()
+        if (settings.region != null) items.add(tr("Повторить перевод") to { translate(fromLive = false, force = true) })
         items.add(tr("Выделить новую зону") to { startSelection() })
         if (settings.region != null) items.add(tr("Показать зону") to { showZone() })
         if (translationView?.hasContent == true) items.add(tr("Убрать перевод") to { clearTranslation(); updateButton() })
@@ -641,12 +642,17 @@ class OverlayService : Service() {
         }
     }
 
-    private fun translate(fromLive: Boolean = false) {
+    private fun translate(fromLive: Boolean = false, force: Boolean = false) {
         val region = settings.region ?: return startSelection()
         val cap = capturer ?: return
         if (busy) return
         val gen = configGen
         busy = true
+        if (force && liveOn) {
+            liveShown = false
+            prevThumb = null
+            baseThumb = null
+        }
         updateButton()
 
         // Прячем свои окна, чтобы они не попали в снимок, и ждём новый кадр
@@ -683,7 +689,7 @@ class OverlayService : Service() {
             timings.mark(tr("снимок"))
             if (!runWorker {
                 val res = try {
-                    pipeline.process(crop, settings, timings = timings, live = fromLive)
+                    pipeline.process(crop, settings, timings = timings, live = fromLive, force = force)
                 } catch (e: Exception) {
                     if (settings.devMode) DevLog.append(this, android.util.Log.getStackTraceString(e))
                     PageResult(error = trf("Ошибка: %s", e.message))
@@ -718,7 +724,7 @@ class OverlayService : Service() {
         } else {
             closeDebugPanel()
         }
-        if (fromLive && liveOn) {
+        if (liveOn) {
             // запоминаем кадр уже с переводом: дальше следим, не сдвинулась ли страница
             liveShown = true
             baseThumb = null

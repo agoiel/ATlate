@@ -132,7 +132,7 @@ class Pipeline(private val ctx: Context) {
      */
     @Synchronized
     fun process(bitmap: Bitmap, s: Settings, translate: Boolean = true, timings: Timings = Timings(),
-                live: Boolean = false): PageResult {
+                live: Boolean = false, force: Boolean = false): PageResult {
         var src = Languages.src(s.sourceLang)
         val tgt = Languages.tgt(s.targetLang)
         val screen = s.contentMode == "screen"
@@ -146,10 +146,11 @@ class Pipeline(private val ctx: Context) {
         val activeTor = Translators.create(s)
         val vmode = Vision.effectiveMode(s.visionMode, activeTor.usesLlm, live, s.visionInLive)
         if (translate && vmode == Vision.FULL) {
-            return processFullVision(bitmap, s, activeTor, src, tgt, screen, timings, t0, titleId)
+            return processFullVision(bitmap, s, activeTor, src, tgt, screen, timings, t0, titleId, force)
         }
         val ocrRes = try {
             if (s.autoLang) {
+                if (force) autoOk = false
                 val (lang, res) = recognizeAuto(bitmap, src, s, live)
                 if (lang.code != src.code) {
                     // язык на экране другой: запоминаем его и меняем универсальный глоссарий на подходящий
@@ -195,7 +196,7 @@ class Pipeline(private val ctx: Context) {
         val todo = ArrayList<Bubble>()
         for (b in bubbles) {
             if (!b.translatable) continue
-            val hit = cache[key(s, b.text)]
+            val hit = if (force) null else cache[key(s, b.text)]
             if (hit != null) { b.translation = hit; hits++ } else todo.add(b)
         }
 
@@ -291,13 +292,14 @@ class Pipeline(private val ctx: Context) {
         timings: Timings,
         t0: Long,
         titleId: String,
+        force: Boolean = false,
     ): PageResult {
         val glossFile = s.glossary
         val glossary = glossFile.takeIf { it.isNotBlank() }?.let { GlossaryStore.load(ctx, it) }?.takeIf { it.fits(s.targetLang) }
         val skipSfx = s.skipFreeText && !screen
         val frameHash = Vision.dhash(bitmap)
         val scope = "${src.code}>${tgt.code}|${s.translator}|$glossFile|$screen|$skipSfx|${bitmap.width}x${bitmap.height}"
-        val cached = visionCache.get(frameHash, scope)
+        val cached = if (force) null else visionCache.get(frameHash, scope)
         if (cached != null) {
             timings.mark("Vision (cache)")
             val elapsed = System.currentTimeMillis() - t0
