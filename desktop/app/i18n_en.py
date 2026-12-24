@@ -837,4 +837,8 @@ EN: dict[str, str] = {
     'Не удалось скачать модель OCR: {0}': 'Could not download OCR model: {0}',
     'ONNX Runtime не установлен в этой сборке.': 'ONNX Runtime is not installed in this build.',
     'Модуль ONNX OCR для этого языка не скачан. Скачайте его в «Тонкой настройке».': 'The ONNX OCR module for this language is not downloaded. Download it in Fine-tuning.',
+    # Повторный перевод
+    'Повторить': 'Retranslate',
+    'Повторить перевод': 'Retranslate',
+    'Распознать и перевести область заново (без кэша)': 'Re-run OCR and translate the region from scratch (bypassing cache)',
 }

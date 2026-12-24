@@ -184,6 +184,39 @@ def hover() -> None:
     run(0.8)
     check("мышь ушла — кнопки спрятаны, плашка вернулась", (chips is None or not chips.isVisible())
           and win.overlay.peek_index is None and win.overlay.mark is None)
+
+    # Скрытие перевода должно полностью отключать «Слова на экране»
+    win.toggle_overlay()
+    check("при скрытом переводе слежение за словами остановлено",
+          win.overlay.user_hidden and not hover_ctl.timer.isActive()
+          and (hover_ctl.chips is None or not hover_ctl.chips.isVisible())
+          and win.overlay.mark is None)
+    FakeCursor.p = at(90, 55)
+    run(0.15)
+    FakeCursor.p = at(205, 52)
+    run(1.0)
+    check("наведение на скрытый перевод не открывает кнопки и рамку словарика",
+          (hover_ctl.chips is None or not hover_ctl.chips.isVisible())
+          and win.overlay.peek_index is None and win.overlay.mark is None
+          and not win.overlay.isVisible())
+    win.toggle_overlay()
+    check("после показа перевода слежение за словами включается снова",
+          not win.overlay.user_hidden and hover_ctl.timer.isActive())
+    FakeCursor.p = at(90, 55)
+    run(0.15)
+    FakeCursor.p = at(205, 52)
+    run(1.0)
+    check("после показа перевода словарик снова открывается по наведению",
+          hover_ctl.chips is not None and hover_ctl.chips.isVisible() and win.overlay.mark is not None)
+    win.overlay.clear()
+    win.words.sync()
+    check("очистка оверлея (прокрутка в Live) убирает кнопки и останавливает слежение",
+          not hover_ctl.timer.isActive()
+          and (hover_ctl.chips is None or not hover_ctl.chips.isVisible())
+          and win.overlay.mark is None)
+    win.overlay.set_result(res, k)
+    win.words.sync()
+
     cfg["word_hover"] = False
     hover_ctl.sync()
     check("настройка выключает слежение за мышью", not hover_ctl.timer.isActive())

@@ -73,14 +73,15 @@ class _Job(QRunnable):
     """
 
     def __init__(self, signals: _Signals, pipeline: Pipeline, image: Image.Image, k: float, token,
-                 live: bool = False):
+                 live: bool = False, force: bool = False):
         super().__init__()
-        self.pipeline, self.image, self.k, self.token, self.live = pipeline, image, k, token, live
+        self.pipeline, self.image, self.k, self.token = pipeline, image, k, token
+        self.live, self.force = live, force
         self.signals = signals
 
     def run(self):
         try:
-            res = self.pipeline.process(self.image, live=self.live)
+            res = self.pipeline.process(self.image, live=self.live, force=self.force)
             self.signals.done.emit(res, self.k, self.token)
         except Exception:  # noqa: BLE001
             self.signals.failed.emit(traceback.format_exc())
@@ -360,6 +361,9 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
         hk = self.cfg["hotkeys"]
         self.btn_main = pill("", "hero", "play")
         self.btn_main.clicked.connect(self._main_action)
+        self.btn_retranslate = pill(tr("Повторить"), "heroOutline", "refresh",
+                                    tr("Распознать и перевести область заново (без кэша)"))
+        self.btn_retranslate.clicked.connect(self.retranslate_now)
         self.btn_select = pill(tr("Выделить область"), "heroOutline", "select", tr("Горячая клавиша: {0}",
                                                                                    hk.get('select', '')))
         self.btn_select.clicked.connect(self.start_selection)
@@ -369,7 +373,7 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
                                                                              hk.get('toggle', '')))
         self.btn_hide.clicked.connect(self.toggle_overlay)
         self._sync_hide_button()
-        for b in (self.btn_main, self.btn_select, self.btn_zone, self.btn_hide):
+        for b in (self.btn_main, self.btn_retranslate, self.btn_select, self.btn_zone, self.btn_hide):
             flow.addWidget(b)
         lay.addWidget(flow_host)
         self.screen_actions = flow_host
@@ -1103,6 +1107,7 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
                                  "Live", hk.get('select', ''), hk.get('translate', ''), hk.get('toggle', ''), hk.get('auto', ''))
                               + (tr(" · {0} — копировать перевод", hk["copy"]) if hk.get("copy") else ""))
         self.mode_switch.select("live" if live else "shot")
+        self.btn_retranslate.setEnabled(self.region is not None and not self.busy)
         self.btn_zone.setEnabled(self.region is not None)
         self._sync_mini()
 
@@ -1120,6 +1125,8 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
 
     def _set_busy(self, on: bool) -> None:
         self.busy = on
+        if hasattr(self, "btn_retranslate"):
+            self.btn_retranslate.setEnabled(self.region is not None and not on)
         self._sync_mini()
 
     # ================================================================ компактный режим
@@ -1175,6 +1182,8 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
     def _mini_action(self, key: str) -> None:
         if key == "main":
             self._main_action()
+        elif key == "retranslate":
+            self.retranslate_now()
         elif key == "mode":
             self._set_mode("shot" if self.cfg.get("translate_mode") == "live" else "live")
         elif key == "toggle":
@@ -1301,6 +1310,7 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
         self.overlay.show_frame = True
         self.overlay.user_hidden = False
         self._sync_hide_button()
+        self.words.sync()
         self.overlay.show()
         self.overlay.update()
         if hold:
@@ -1316,7 +1326,11 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
         self._sync_mini()
 
     # ================================================================ перевод
-    def translate_now(self) -> None:
+    def retranslate_now(self) -> None:
+        """Распознать и перевести текущую область заново, минуя кэш (работает и в Live)."""
+        self.translate_now(force=True)
+
+    def translate_now(self, force: bool = False) -> None:
         if self.region is None:
             self.start_selection()
             return
@@ -1326,6 +1340,9 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
             # перевод скрыли, а теперь просят перевести — значит, хотят его увидеть
             self.overlay.user_hidden = False
             self._sync_hide_button()
+            self.words.sync()
+        if force:
+            self.words.dismiss()
         # Если окно перевода (или компактная панель) не скрыто от снимков — прячем на время снимка
         hide_overlay = self.overlay.isVisible() and not self.overlay.excluded
         hide_mini = self._mini_in_shot()
@@ -1335,24 +1352,33 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
             if hide_mini:
                 self._mini_hide_for_shot(True)
             # привязан к окну: закроют окно в эти 120 мс — снимок просто не делается
-            QTimer.singleShot(120, self, lambda: self._grab_and_run(hide_overlay, hide_mini))
+            QTimer.singleShot(120, self, lambda: self._grab_and_run(hide_overlay, hide_mini, force=force))
         else:
-            self._grab_and_run(False, False)
+            self._grab_and_run(False, False, force=force)
 
-    def _grab_and_run(self, restore: bool, restore_mini: bool = False) -> None:
+    def _grab_and_run(self, restore: bool, restore_mini: bool = False, force: bool = False) -> None:
         image, k = grab_region(self.region)
         if restore and not self.overlay.user_hidden:
             self.overlay.show()
         if restore_mini and self.mini is not None:
             self._mini_hide_for_shot(False)
-        self._run(image, k)
+        if force and self.live_on:
+            # Фиксируем текущий кадр, чтобы таймер Live не перерисовал свежий повтор до сдвига страницы
+            self._dirty = False
+            if image is not None:
+                w, h = 64, max(1, int(64 * image.height / max(1, image.width)))
+                self._last_thumb = np.asarray(image.convert("L").resize((w, h)), dtype=np.int16)
+        if force:
+            self._run(image, k, force=True)
+        else:
+            self._run(image, k)
 
-    def _run(self, image: Image.Image, k: float, token=None, live: bool = False) -> None:
+    def _run(self, image: Image.Image, k: float, token=None, live: bool = False, force: bool = False) -> None:
         self._set_busy(True)
         self._token += 1
         self._set_status(tr("Распознаю и перевожу…"))
         self.pool.start(_Job(self.job_signals, self.pipeline, image, k,
-                             token if token is not None else self._token, live))
+                             token if token is not None else self._token, live, force=force))
 
     def _handle_done(self, result: PageResult, k: float, token) -> None:
         self._on_done(result, k, token)
@@ -1374,13 +1400,13 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
         mode = self.cfg["display_mode"]
         self.shown_result = result
         self.shown_k = k
-        self.words.sync()
         if mode in ("overlay", "both") and self.region:
             self.overlay.set_result(result, k)
         if mode in ("list", "both"):
             self.list_window.set_result(result)
             if not self.list_window.isVisible():
                 self.list_window.show()
+        self.words.sync()
         self._report(result)
         self._fill_titles_counts()
         self._sync_mini()
@@ -1474,6 +1500,7 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
             # Страница двигается: убираем старый перевод и ждём остановки
             self._dirty = True
             self.overlay.clear()
+            self.words.sync()
             return
         if self._dirty:
             self._dirty = False
@@ -1520,11 +1547,12 @@ class MainWindow(TitleMixin, VoiceMixin, QWidget):
         """
         if not self.overlay.user_hidden:
             self.overlay.user_hidden = True
-            self.words.dismiss()
+            self.words.sync()
             self.overlay.hide()
             self.list_window.hide()
         else:
             self._unhide_overlay()
+            self.words.sync()
         self._sync_hide_button()
         self._sync_mini()
 

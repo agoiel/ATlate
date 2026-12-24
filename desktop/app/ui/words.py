@@ -135,20 +135,38 @@ class WordHover(QObject):
     def enabled(self) -> bool:
         return bool(self.win.cfg.get("word_hover", True))
 
+    def _active(self) -> bool:
+        if not self.enabled or self.win.shown_result is None or self.win.region is None:
+            return False
+        if self.win.overlay.user_hidden:
+            return False
+        mode = self.win.cfg.get("display_mode", "overlay")
+        if mode in ("overlay", "both") and self.win.overlay.result is None:
+            return False
+        return True
+
     def sync(self) -> None:
         """Перевод на экране сменился или настройка изменилась: следить за мышью, только пока есть что показывать."""
-        if self.enabled and self.win.shown_result is not None and self.win.region is not None:
+        if self._active():
             if not self.timer.isActive():
+                self._result_at = time.monotonic()
+                self._checked = None
+                self._fired = None
+                self.timer.setInterval(TICK_MS)
                 self.timer.start()
         else:
             self.timer.stop()
+            self._checked = None
+            self._fired = None
             self.dismiss()
 
     # ------------------------------------------------------------ слежение
     def _tick(self) -> None:
         res = self.win.shown_result
-        if res is None or self.win.region is None or not self.enabled:
+        if not self._active():
             self.timer.stop()
+            self._checked = None
+            self._fired = None
             self.dismiss()
             return
         now = time.monotonic()
