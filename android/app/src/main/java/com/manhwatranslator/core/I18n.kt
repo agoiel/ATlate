@@ -178,6 +178,8 @@ object I18n {
         "Текст, который режет край области" to "Text cut by the edge of the area",
         "Повторять наклон текста" to "Keep the text tilt",
         "Перевод под тем же углом, что и оригинал" to "Translation at the same angle as the original",
+        "Исправлять ошибки КАПС-шрифта" to "Fix ALL-CAPS OCR glitches",
+        "Для английских сканов: правит случайные g/l/0/1 внутри заглавных слов (THIg lg → THIS IS)" to "For English scans: fixes stray g/l/0/1 inside uppercase words (THIg lg → THIS IS)",
         "Нужно разрешение" to "Permission needed",
         "Чтобы кнопка и перевод появлялись поверх читалки, разрешите приложению «Показ поверх других приложений». Затем вернитесь сюда и снова нажмите «Запустить»." to "To show the button and translation over your reader, allow the app to “Display over other apps”. Then come back and tap “Start” again.",
         "Открыть настройки" to "Open settings",

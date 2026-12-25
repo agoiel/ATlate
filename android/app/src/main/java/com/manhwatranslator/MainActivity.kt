@@ -619,6 +619,9 @@ class MainActivity : Activity() {
         }, lp().margins(this, top = 2))
         body.addView(SwitchRow(this, tr("Повторять наклон текста"), tr("Перевод под тем же углом, что и оригинал"),
             s.keepTilt) { s.keepTilt = it }, lp().margins(this, top = 2))
+        body.addView(SwitchRow(this, tr("Исправлять ошибки КАПС-шрифта"),
+            tr("Для английских сканов: правит случайные g/l/0/1 внутри заглавных слов (THIg lg → THIS IS)"),
+            s.fixCapsOcr) { s.fixCapsOcr = it }, lp().margins(this, top = 2))
         body.addView(SwitchRow(this, tr("Слова на экране"),
             tr("Удержите палец на слове в переводе — появятся «Копировать» и «В словарик». Проведёте пальцем по плашке — перевод уберётся, листайте дальше"),
             s.wordTouch) { s.wordTouch = it }, lp().margins(this, top = 2))

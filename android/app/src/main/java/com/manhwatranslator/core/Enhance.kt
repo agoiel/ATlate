@@ -208,4 +208,62 @@ object Enhance {
         }
         return result
     }
+
+    // ---------------------------------------------------------------- правка артефактов КАПС-шрифта
+
+    private val dotAlphaRe = Regex("""\.[A-Za-z]""")
+    private val tokenEdgeRe = Regex("""^([^A-Za-z0-9']*)([A-Za-z0-9'\-]+)([^A-Za-z0-9']*)$""")
+    private val capsZeroRe = Regex("""(?<=[A-Z])0(?=[A-Z])""")
+    private val capsOneRe = Regex("""(?<=[A-Z])1(?=[A-Z])""")
+    private val nonSpaceRe = Regex("""\S+""")
+    private val confusableSolo = mapOf("l" to "I", "lg" to "IS")
+
+    /**
+     * Исправить частые артефакты OCR в КАПС-шрифтах манхвы/комиксов (THIg lg → THIS IS).
+     * Срабатывает только для облаков, где ≥ 70 % латинских букв — заглавные.
+     * Не трогает ссылки/домены (OOTL.moe), числа (100, LV10, 1st) и смешанный регистр (McDONALD, iOS).
+     */
+    fun fixCapsArtifacts(text: String): String {
+        if (text.isEmpty()) return text
+        var upper = 0
+        var lower = 0
+        for (ch in text) {
+            when (ch) {
+                in 'A'..'Z' -> upper++
+                in 'a'..'z' -> lower++
+            }
+        }
+        val total = upper + lower
+        if (total < 3 || upper < 2 || upper.toFloat() / total < 0.70f) return text
+
+        return nonSpaceRe.replace(text) { m ->
+            val tok = m.value
+            if ('/' in tok || '@' in tok || dotAlphaRe.containsMatchIn(tok)) return@replace tok
+            val edge = tokenEdgeRe.matchEntire(tok) ?: return@replace tok
+            val lead = edge.groupValues[1]
+            val core = edge.groupValues[2]
+            val trail = edge.groupValues[3]
+            val solo = confusableSolo[core]
+            if (solo != null) return@replace "$lead$solo$trail"
+            if (core.none { it in 'A'..'Z' }) return@replace tok
+            var hasLower = false
+            var onlyGl = true
+            for (ch in core) {
+                if (ch in 'a'..'z') {
+                    hasLower = true
+                    if (ch != 'g' && ch != 'l') {
+                        onlyGl = false
+                        break
+                    }
+                }
+            }
+            var fixed = core
+            if (hasLower && onlyGl) {
+                fixed = fixed.replace('g', 'S').replace('l', 'I')
+            }
+            fixed = capsZeroRe.replace(fixed, "O")
+            fixed = capsOneRe.replace(fixed, "I")
+            "$lead$fixed$trail"
+        }
+    }
 }

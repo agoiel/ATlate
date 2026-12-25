@@ -48,7 +48,7 @@ fun wordsOf(line: TextLine): List<Word> {
 }
 
 /** Облако: несколько строк, склеенных в одну реплику. */
-class Bubble(val box: Box, val lines: List<TextLine>, val text: String) {
+class Bubble(val box: Box, val lines: List<TextLine>, var text: String) {
     /** bubble — светлое облако, box — плашка, free — текст поверх рисунка */
     var kind: String = "bubble"
     var bgColor: Int = Color.WHITE

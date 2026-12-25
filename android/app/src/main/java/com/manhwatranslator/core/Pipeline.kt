@@ -183,6 +183,9 @@ class Pipeline(private val ctx: Context) {
         }
         for (b in bubbles) {
             b.lang = Languages.detect(b.text, src).code
+            if (!screen && s.fixCapsOcr && Languages.src(b.lang.ifEmpty { src.code }).isLatin) {
+                b.text = Enhance.fixCapsArtifacts(b.text)
+            }
             if (screen) b.kind = "screen"
         }
         timings.mark(tr("облака"))

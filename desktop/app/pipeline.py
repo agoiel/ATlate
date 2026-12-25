@@ -581,6 +581,8 @@ class Pipeline:
             self._find_tilt(result.bubbles, arr, info["joiner"])
         for b in result.bubbles:
             b.lang = languages.detect(b.text, lang)
+            if not screen and cfg.get("fix_caps_ocr") and languages.is_latin(b.lang or lang):
+                b.text = enhance.fix_caps_artifacts(b.text)
             if screen:
                 b.kind = "screen"
         result.line_count = len(lines)

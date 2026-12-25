@@ -78,6 +78,8 @@ def detect(pipeline: Pipeline, arr: np.ndarray, checkpoint=None) -> list[Block]:
         blk = Block.new(b.box, lines=[ln.box for ln in b.lines], source=b.text, kind=b.kind,
                         bg=tuple(b.bg_color), lang=languages.detect(b.text, lang))
         find_angle(arr, blk, b.lines, info["joiner"], lang)
+        if cfg.get("fix_caps_ocr") and languages.is_latin(blk.lang or lang):
+            blk.source = enhance.fix_caps_artifacts(blk.source)
         # «...», «?!» и прочее без букв не трогаем
         blk.enabled = b.translatable
         blocks.append(blk)

@@ -841,4 +841,8 @@ EN: dict[str, str] = {
     'Повторить': 'Retranslate',
     'Повторить перевод': 'Retranslate',
     'Распознать и перевести область заново (без кэша)': 'Re-run OCR and translate the region from scratch (bypassing cache)',
+    # Правка КАПС-артефактов OCR
+    'Исправлять ошибки КАПС-шрифта': 'Fix ALL-CAPS OCR glitches',
+    'Для английских сканов: правит случайные g/l/0/1 внутри заглавных слов (THIg lg → THIS IS)':
+        'For English scans: fixes stray g/l/0/1 inside uppercase words (THIg lg → THIS IS)',
 }
