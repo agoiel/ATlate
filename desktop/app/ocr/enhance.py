@@ -157,3 +157,49 @@ def merge(passes: list[list[TextLine]], stats: dict | None = None) -> list[TextL
                 if stats is not None:
                     stats["replaced"] = stats.get("replaced", 0) + 1
     return result
+
+
+# ---------------------------------------------------------------- правка артефактов КАПС-шрифта
+
+_DOT_ALPHA = re.compile(r"\.[A-Za-z]")
+_TOKEN_EDGE = re.compile(r"^([^A-Za-z0-9']*)([A-Za-z0-9'\-]+)([^A-Za-z0-9']*)$")
+_CAPS_ZERO = re.compile(r"(?<=[A-Z])0(?=[A-Z])")
+_CAPS_ONE = re.compile(r"(?<=[A-Z])1(?=[A-Z])")
+_CONFUSABLE_SOLO = {"l": "I", "lg": "IS"}
+
+
+def fix_caps_artifacts(text: str) -> str:
+    """Исправить частые артефакты OCR в КАПС-шрифтах манхвы/комиксов (THIg lg → THIS IS).
+
+    Срабатывает только для облаков, где ≥ 70 % латинских букв — заглавные.
+    Не трогает ссылки/домены (OOTL.moe), числа (100, LV10, 1st) и смешанный регистр (McDONALD, iOS).
+    """
+    if not text:
+        return text
+    upper = sum(1 for ch in text if "A" <= ch <= "Z")
+    lower = sum(1 for ch in text if "a" <= ch <= "z")
+    total = upper + lower
+    if total < 3 or upper < 2 or (upper / total) < 0.70:
+        return text
+
+    def _fix_tok(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        if "/" in tok or "@" in tok or _DOT_ALPHA.search(tok):
+            return tok
+        edge = _TOKEN_EDGE.match(tok)
+        if not edge:
+            return tok
+        lead, core, trail = edge.groups()
+        if core in _CONFUSABLE_SOLO:
+            return f"{lead}{_CONFUSABLE_SOLO[core]}{trail}"
+        if not any("A" <= ch <= "Z" for ch in core):
+            return tok
+        lowers = {ch for ch in core if "a" <= ch <= "z"}
+        fixed = core
+        if lowers and lowers.issubset({"g", "l"}):
+            fixed = fixed.replace("g", "S").replace("l", "I")
+        fixed = _CAPS_ZERO.sub("O", fixed)
+        fixed = _CAPS_ONE.sub("I", fixed)
+        return f"{lead}{fixed}{trail}"
+
+    return re.sub(r"\S+", _fix_tok, text)

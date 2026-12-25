@@ -474,6 +474,51 @@ def test_retranslate() -> None:
     win.close()
 
 
+# ================================================================ правка артефактов КАПС-шрифта
+def test_caps_ocr_fix() -> None:
+    from PIL import Image
+
+    from app.models import Box, TextLine
+    from app.ocr.enhance import fix_caps_artifacts
+    from app.pipeline import Pipeline
+
+    check("fix_caps_artifacts: правит THIg lg в КАПС-облаке",
+          fix_caps_artifacts("THIg lg GOING TO BE TOUCH...") == "THIS IS GOING TO BE TOUCH...",
+          repr(fix_caps_artifacts("THIg lg GOING TO BE TOUCH...")))
+    check("fix_caps_artifacts: правит l/0/1 внутри заглавных слов, сохраняя LV10 и 1ST",
+          fix_caps_artifacts("l'M F1NE, l W0N LV10 AT 1ST TRY!") == "I'M FINE, I WON LV10 AT 1ST TRY!",
+          repr(fix_caps_artifacts("l'M F1NE, l W0N LV10 AT 1ST TRY!")))
+    check("fix_caps_artifacts: не трогает домены и ссылки даже внутри КАПС-облака",
+          fix_caps_artifacts("OOTL.moe") == "OOTL.moe"
+          and fix_caps_artifacts("THIg IS AT OOTL.moe OR https://SITE.COM/lg RIGHT NOW!")
+          == "THIS IS AT OOTL.moe OR https://SITE.COM/lg RIGHT NOW!")
+    check("fix_caps_artifacts: не трогает обычный текст, смешанный регистр, числа и не-латиницу",
+          fix_caps_artifacts("This is going to be tough.") == "This is going to be tough."
+          and fix_caps_artifacts("THIg McDONALD'S iOS PhD 100% HP0 S1!") == "THIS McDONALD'S iOS PhD 100% HP0 S1!"
+          and fix_caps_artifacts("안녕") == "안녕"
+          and fix_caps_artifacts("") == "")
+
+    def run_pipe(fix_caps: bool, content_mode: str) -> str:
+        cfg = new_cfg()
+        cfg.update(source_lang="en", target_lang="ru", fix_caps_ocr=fix_caps, content_mode=content_mode)
+        pipe = Pipeline(cfg)
+        fake_line = TextLine(Box(20, 20, 220, 24), "THIg lg GOING TO BE TOUCH...")
+        pipe.recognize = lambda *a, **kw: ([fake_line], [], {}, 1)
+        img = Image.new("RGB", (300, 120), (250, 250, 250))
+        res = pipe.process(img, translate=False)
+        pipe.close()
+        return res.bubbles[0].text
+
+    t_off = run_pipe(False, "manhwa")
+    t_on = run_pipe(True, "manhwa")
+    t_scr = run_pipe(True, "screen")
+    check("Pipeline: fix_caps_ocr по умолчанию выкл, работает в манхве и не трогает режим «экран»",
+          t_off == "THIg lg GOING TO BE TOUCH..."
+          and t_on == "THIS IS GOING TO BE TOUCH..."
+          and t_scr == "THIg lg GOING TO BE TOUCH...",
+          f"off={t_off!r} on={t_on!r} screen={t_scr!r}")
+
+
 def main() -> int:
     test_updates()
     test_copy()
@@ -481,6 +526,7 @@ def main() -> int:
     test_profiles()
     test_single()
     test_retranslate()
+    test_caps_ocr_fix()
     failed = [r for r in rows if not r[0]]
     print(f"failed: {len(failed)}")
     return 1 if failed else 0
