@@ -336,6 +336,7 @@ def test_salvage_and_openai_and_studio_retranslate() -> None:
                vision_mode="full", content_mode="screen")
     cfg["translators"]["gemini"]["api_key"] = "test-key"
     seen_calls: list[bool] = []
+    seen_hist: list[list[tuple[str, str]]] = []
 
     class StudioVisionLLM:
         uses_llm = True
@@ -343,6 +344,7 @@ def test_salvage_and_openai_and_studio_retranslate() -> None:
 
         def translate(self, req: TranslateRequest) -> list[str]:
             seen_calls.append(req.screen)
+            seen_hist.append(list(req.history))
             n = len(seen_calls)
             req.vision_items = [{"box": [100, 100, 300, 500], "orig": "行くぞ", "tr": f"Дубль {n}", "sfx": False}]
             return [f"Дубль {n}"]
@@ -350,15 +352,18 @@ def test_salvage_and_openai_and_studio_retranslate() -> None:
     pipe = Pipeline(cfg)
     pipe._translator = StudioVisionLLM()
     pipe._translator_key = "gemini"
+    pipe.history.append(("前の台詞", "Предыдущая реплика"))
     chap = tmp / "chapter"
     chap.mkdir()
     Image.new("RGB", (400, 600), (245, 245, 245)).save(chap / "01.png")
     proj = Project.open(chap)
     studio_engine.prepare_page(pipe, proj, proj.pages[0])
     studio_engine.prepare_page(pipe, proj, proj.pages[0], retranslate=True)
-    check("Studio Full Vision: использует screen=False и retranslate=True переводит заново",
-          seen_calls == [False, False] and proj.pages[0].blocks[0].translation == "Дубль 2",
-          f"seen_calls={seen_calls} tr={proj.pages[0].blocks[0].translation if proj.pages[0].blocks else None!r}")
+    check("Studio Full Vision: использует screen=False, retranslate=True переводит заново и не засоряет историю",
+          seen_calls == [False, False] and proj.pages[0].blocks[0].translation == "Дубль 2"
+          and list(pipe.history) == [("前の台詞", "Предыдущая реплика"), ("行くぞ", "Дубль 2")]
+          and all(src != "行くぞ" for src, _ in seen_hist[1]),
+          f"seen_calls={seen_calls} hist={list(pipe.history)!r} seen_hist={seen_hist!r}")
     pipe.close()
 
 
@@ -433,8 +438,13 @@ def test_audit_pass2_fixes_and_security() -> None:
           f"status={proj2.pages[0].status} partial={proj2.pages[0].partial} err={proj2.pages[0].error!r}")
 
     # Повторный «Перевести главу» (retranslate=False) на частичной странице: добирает пропущенные блоки,
-    # сохраняя ручную правку, и только после полного ответа переводит страницу в status='done', partial=False
+    # сохраняя ручные правки оригинала/перевода/угла И не теряя отредактированный блок, пропущенный новым проходом
+    from app.studio.project import Block
+    proj2.pages[0].blocks[0].source = "Исправленный оригинал"
     proj2.pages[0].blocks[0].translation = "Ручная правка на частичной"
+    proj2.pages[0].blocks[0].angle = 12.0
+    extra_edited = Block.new(Box(200, 420, 120, 80), source="Пропущенная реплика", translation="Её ручная правка")
+    proj2.pages[0].blocks.append(extra_edited)
 
     class CompleteGemini(GeminiTranslator):
         def _ask_raw(self, req: TranslateRequest) -> tuple[str, bool]:
@@ -448,13 +458,16 @@ def test_audit_pass2_fixes_and_security() -> None:
 
     pipe2._translator = CompleteGemini({"api_key": "k"})
     studio_engine.prepare_page(pipe2, proj2, proj2.pages[0], retranslate=False)
-    check("Studio Full Vision: повтор частичной страницы находит новые блоки и хранит ручные правки",
+    check("Studio Full Vision: повтор частичной страницы хранит правки оригинала/перевода/угла и не теряет блоки",
           proj2.pages[0].status == "done" and not proj2.pages[0].partial
-          and len(proj2.pages[0].blocks) == 2
+          and len(proj2.pages[0].blocks) == 3
+          and proj2.pages[0].blocks[0].source == "Исправленный оригинал"
           and proj2.pages[0].blocks[0].translation == "Ручная правка на частичной"
-          and proj2.pages[0].blocks[1].translation == "Мир",
+          and proj2.pages[0].blocks[0].angle == 12.0
+          and proj2.pages[0].blocks[1].translation == "Мир"
+          and proj2.pages[0].blocks[2].translation == "Её ручная правка",
           f"status={proj2.pages[0].status} partial={proj2.pages[0].partial} "
-          f"trs={[b.translation for b in proj2.pages[0].blocks]}")
+          f"blocks={[(b.source, b.translation, b.angle) for b in proj2.pages[0].blocks]}")
     pipe2.close()
 
     # 3. Переключение тайтла во время перевода: реплики уходят в исходный тайтл A, а не в тайтл B

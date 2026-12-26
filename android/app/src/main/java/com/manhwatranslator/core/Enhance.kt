@@ -217,11 +217,12 @@ object Enhance {
     private val capsOneRe = Regex("""(?<=[A-Z])1(?=[A-Z])""")
     private val nonSpaceRe = Regex("""\S+""")
     private val confusableSolo = mapOf("l" to "I", "lg" to "IS")
+    private val capsExceptions = setOf("Al", "Al'S", "Kg", "Mg", "Ml", "Dl", "Cl")
 
     /**
      * Исправить частые артефакты OCR в КАПС-шрифтах манхвы/комиксов (THIg lg → THIS IS).
      * Срабатывает только для облаков, где ≥ 70 % латинских букв — заглавные.
-     * Не трогает ссылки/домены (OOTL.moe), числа (100, LV10, 1st) и смешанный регистр (McDONALD, iOS).
+     * Не трогает ссылки/домены (OOTL.moe), числа/единицы (100, LV10, 1st, 10Kg), имя Al и смешанный регистр (McDONALD, iOS).
      */
     fun fixCapsArtifacts(text: String): String {
         if (text.isEmpty()) return text
@@ -245,6 +246,7 @@ object Enhance {
             val trail = edge.groupValues[3]
             val solo = confusableSolo[core]
             if (solo != null) return@replace "$lead$solo$trail"
+            if (core[0] in '0'..'9' || core in capsExceptions) return@replace tok
             if (core.none { it in 'A'..'Z' }) return@replace tok
             var hasLower = false
             var onlyGl = true
