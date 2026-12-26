@@ -352,6 +352,7 @@ def test_salvage_and_openai_and_studio_retranslate() -> None:
     pipe = Pipeline(cfg)
     pipe._translator = StudioVisionLLM()
     pipe._translator_key = "gemini"
+    pipe._sync_title()
     pipe.history.append(("前の台詞", "Предыдущая реплика"))
     chap = tmp / "chapter"
     chap.mkdir()

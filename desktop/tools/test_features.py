@@ -406,6 +406,7 @@ def test_retranslate() -> None:
 
     pipe._translator = CountingTr()
     pipe._translator_key = "google_free"
+    pipe._sync_title()
     pipe.history.append(("Earlier line", "Предыдущая строка"))
     fake_line = TextLine(Box(20, 20, 120, 24), "Hello world")
     pipe.recognize = lambda *a, **kw: ([fake_line], [], {}, 1)
