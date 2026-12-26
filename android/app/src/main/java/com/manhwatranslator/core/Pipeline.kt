@@ -286,11 +286,7 @@ class Pipeline(private val ctx: Context) {
         "${Languages.detect(text, Languages.src(s.sourceLang)).code}>${s.targetLang}|${s.translator}|${text.replace(Regex("\\s+"), "").lowercase()}"
 
     /** Добавить реплику в историю без дубликатов по оригиналу. */
-    private fun remember(src: String, trText: String) {
-        history.removeAll { it.first == src }
-        history.addLast(src to trText)
-        while (history.size > Title.MAX_HISTORY) history.removeFirst()
-    }
+    private fun remember(src: String, trText: String) = rememberHistory(history, src, trText)
 
     private fun processFullVision(
         bitmap: Bitmap,
@@ -343,10 +339,9 @@ class Pipeline(private val ctx: Context) {
                 } finally {
                     if (tile !== bitmap) tile.recycle()
                 }
-                val hist = if (skipSrcs.isNotEmpty()) history.filter { it.first !in skipSrcs } else history.toList()
                 val req = TranslateRequest(
                     texts = emptyList(), src = src, tgt = tgt,
-                    history = if (n > 0) hist.takeLast(n) else emptyList(),
+                    history = historyForRequest(history, n, skipSrcs),
                     glossary = glossEntries, screen = screen, collectTerms = collect,
                     imageJpeg = jpeg, visionMode = Vision.FULL, skipSfx = skipSfx,
                 )
@@ -420,15 +415,9 @@ class Pipeline(private val ctx: Context) {
         val collect = glossary != null && glossary.auto && tor.usesLlm && !glossFile.startsWith("universal_")
         val useContextVision = bitmap != null && Vision.effectiveMode(s.visionMode, tor.usesLlm, live, s.visionInLive) == Vision.CONTEXT
         val contextJpeg = if (useContextVision) Vision.prepareContextImage(bitmap!!, bubbles.map { it.box }, s.visionMaxSide) else null
-        val hist = if (force) {
-            val srcSet = texts.toHashSet()
-            history.filter { it.first !in srcSet }
-        } else {
-            history.toList()
-        }
         val req = TranslateRequest(
             texts = texts, src = src, tgt = tgt,
-            history = if (n > 0) hist.takeLast(n) else emptyList(),
+            history = historyForRequest(history, n, if (force) texts.toHashSet() else emptySet()),
             glossary = found, anchored = anchored,
             screen = s.contentMode == "screen",
             collectTerms = collect,
@@ -517,5 +506,28 @@ class Pipeline(private val ctx: Context) {
     companion object {
         /** Бесплатные переводчики без ключа — в этом порядке пробуются, если выбранный не ответил. */
         val FREE_TRANSLATORS = listOf("google_free", "yandex", "lingva", "duckduckgo")
+
+        /** Добавить реплику в историю без дубликатов по оригиналу, соблюдая лимит. */
+        internal fun rememberHistory(
+            history: ArrayDeque<Pair<String, String>>,
+            src: String,
+            trText: String,
+            maxSize: Int = Title.MAX_HISTORY,
+        ) {
+            history.removeAll { it.first == src }
+            history.addLast(src to trText)
+            while (history.size > maxSize) history.removeFirst()
+        }
+
+        /** Собрать контекст для запроса, при повторе исключая переводимые сейчас оригиналы. */
+        internal fun historyForRequest(
+            history: Collection<Pair<String, String>>,
+            limit: Int,
+            excludeSrcs: Set<String> = emptySet(),
+        ): List<Pair<String, String>> {
+            if (limit <= 0) return emptyList()
+            val filtered = if (excludeSrcs.isEmpty()) history.toList() else history.filter { it.first !in excludeSrcs }
+            return filtered.takeLast(limit)
+        }
     }
 }

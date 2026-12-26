@@ -195,20 +195,28 @@ def _box_overlap(a: Box, b: Box) -> float:
 def _merge_manual_edits(old_blocks: list[Block], new_blocks: list[Block]) -> list[Block]:
     """Перенести ручные правки и блоки со старой частичной страницы на новый набор блоков.
 
+    - Ручной блок поверх облака заменяет совпавшее авто-облако, чтобы блоки не ложились друг на друга.
     - При совпадении рамки или текста переносит правки оригинала, перевода, стиля и угла.
     - Старые блоки, не найденные в новом проходе (и ручные блоки), не теряются.
     """
+    suppressed: set[int] = set()
     used: set[int] = set()
     extras: list[Block] = []
     for old in old_blocks:
+        if not old.manual:
+            continue
+        extras.append(old)
+        for i, blk in enumerate(new_blocks):
+            if _box_iou(old.box, blk.box) >= 0.3 or _box_overlap(old.box, blk.box) >= 0.5:
+                suppressed.add(i)
+    for old in old_blocks:
         if old.manual:
-            extras.append(old)
             continue
         best_idx = -1
         best_score = 0.0
         old_src = old.source.strip()
         for i, blk in enumerate(new_blocks):
-            if i in used:
+            if i in used or i in suppressed:
                 continue
             iou = _box_iou(old.box, blk.box)
             ov = _box_overlap(old.box, blk.box)
@@ -245,7 +253,7 @@ def _merge_manual_edits(old_blocks: list[Block], new_blocks: list[Block]) -> lis
             )
             if has_edits:
                 extras.append(old)
-    return new_blocks + extras
+    return [b for i, b in enumerate(new_blocks) if i not in suppressed] + extras
 
 
 def prepare_page(pipeline: Pipeline, project: Project, page: Page, retranslate: bool = False,
@@ -301,7 +309,7 @@ def prepare_page(pipeline: Pipeline, project: Project, page: Page, retranslate: 
     if reset:
         for b in page.blocks:
             b.translation = ""
-    page.error = translate(pipeline, page.blocks, force=retranslate, image=pil_img)
+    page.error = translate(pipeline, page.blocks, force=retranslate or reset, image=pil_img)
     if not page.error:
         page.partial = False
     page.status = "error" if (page.error or page.partial) else "done"

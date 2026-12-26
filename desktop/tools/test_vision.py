@@ -469,6 +469,51 @@ def test_audit_pass2_fixes_and_security() -> None:
           and proj2.pages[0].blocks[2].translation == "Её ручная правка",
           f"status={proj2.pages[0].status} partial={proj2.pages[0].partial} "
           f"blocks={[(b.source, b.translation, b.angle) for b in proj2.pages[0].blocks]}")
+
+    # Ручной блок поверх облака при слиянии частичной страницы не даёт дубль поверх авто-блока
+    manual_blk = Block.new(Box(80, 6, 40, 54), source="세상", translation="Ручной поверх облака", manual=True)
+    auto_a = Block.new(Box(4, 6, 36, 54), source="안녕", translation="Привет")
+    auto_b = Block.new(Box(80, 6, 40, 54), source="세상", translation="Мир")
+    merged = studio_engine._merge_manual_edits([manual_blk], [auto_a, auto_b])
+    check("Studio _merge_manual_edits: ручной блок поверх облака заменяет перекрытый авто-блок без дубля",
+          len(merged) == 2 and [b.translation for b in merged] == ["Привет", "Ручной поверх облака"],
+          f"merged={[(b.translation, b.manual) for b in merged]}")
+
+    # Студия OCR: prepare_page(..., reset=True) (как «Перевести заново» для главы) обходит кэш и контекст
+    cfg_ocr = Config(tmp / "cfg_studio_reset.json")
+    cfg_ocr.update(source_lang="en", target_lang="ru", translator="google_free", vision_mode="off")
+    pipe_ocr = Pipeline(cfg_ocr)
+    ocr_calls = [0]
+    ocr_hists: list[list[tuple[str, str]]] = []
+
+    class ResetCountingTr:
+        uses_llm = False
+        title = "ResetCounting"
+
+        def translate(self, req: TranslateRequest) -> list[str]:
+            ocr_calls[0] += 1
+            ocr_hists.append(list(req.history))
+            return [f"Перевод #{ocr_calls[0]}" for _ in req.texts]
+
+    pipe_ocr._translator = ResetCountingTr()
+    pipe_ocr._translator_key = "google_free"
+    pipe_ocr._sync_title()
+    pipe_ocr.history.append(("Prev", "Ранее"))
+    chap_rst = tmp / "chap_reset"
+    chap_rst.mkdir()
+    img_t.save(chap_rst / "01.png")
+    proj_rst = Project.open(chap_rst)
+    proj_rst.pages[0].status = "done"
+    proj_rst.pages[0].blocks = [Block.new(Box(10, 10, 100, 40), source="Hello", translation="")]
+    studio_engine.prepare_page(pipe_ocr, proj_rst, proj_rst.pages[0], retranslate=False, reset=False)
+    studio_engine.prepare_page(pipe_ocr, proj_rst, proj_rst.pages[0], retranslate=False, reset=True)
+    check("Studio OCR: prepare_page(reset=True) обходит кэш и не передаёт прежний перевод в историю",
+          ocr_calls[0] == 2
+          and proj_rst.pages[0].blocks[0].translation == "Перевод #2"
+          and list(pipe_ocr.history) == [("Prev", "Ранее"), ("Hello", "Перевод #2")]
+          and ocr_hists[1] == [("Prev", "Ранее")],
+          f"calls={ocr_calls[0]} tr={proj_rst.pages[0].blocks[0].translation!r} hist={list(pipe_ocr.history)!r} hists={ocr_hists!r}")
+    pipe_ocr.close()
     pipe2.close()
 
     # 3. Переключение тайтла во время перевода: реплики уходят в исходный тайтл A, а не в тайтл B
