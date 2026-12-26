@@ -621,6 +621,33 @@ class OpenAICompatTranslator(private val baseUrl: String, private val key: Strin
                 .put(JSONObject().put("role", "user").put("content", userContent)))
     }
 
+    internal fun parseChoice(raw: String): Pair<String, Boolean> {
+        return try {
+            val choice = JSONObject(raw).getJSONArray("choices").getJSONObject(0)
+            val msg = choice.getJSONObject("message")
+            val content = when (val c = msg.opt("content")) {
+                is String -> c
+                is JSONArray -> buildString {
+                    for (i in 0 until c.length()) {
+                        val part = c.optJSONObject(i) ?: continue
+                        val type = part.optString("type", "text")
+                        if (type == "text" || type == "output_text") {
+                            val t = part.opt("text")
+                            if (t is String) append(t)
+                        }
+                    }
+                }
+                else -> ""
+            }
+            if (content.isBlank()) throw TranslateException(tr("Сервер вернул неожиданный ответ"))
+            content to (choice.optString("finish_reason") == "length")
+        } catch (e: TranslateException) {
+            throw e
+        } catch (_: Exception) {
+            throw TranslateException(tr("Сервер вернул неожиданный ответ"))
+        }
+    }
+
     private fun ask(req: TranslateRequest): Pair<String, Boolean> {
         val headers = if (key.isNotBlank()) mapOf("Authorization" to "Bearer ${key.trim()}") else emptyMap()
         val body = buildBody(req)
@@ -635,12 +662,7 @@ class OpenAICompatTranslator(private val baseUrl: String, private val key: Strin
             }
             throw e
         }
-        return try {
-            val choice = JSONObject(raw).getJSONArray("choices").getJSONObject(0)
-            choice.getJSONObject("message").getString("content") to (choice.optString("finish_reason") == "length")
-        } catch (e: Exception) {
-            throw TranslateException(tr("Сервер вернул неожиданный ответ"))
-        }
+        return parseChoice(raw)
     }
 }
 
