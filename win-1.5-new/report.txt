@@ -1,0 +1,25 @@
+[start] squeezed labels: 0 
+[before] header need=69/69 got=69 title h=20 sub y=45 h=16 dropdown=75 list area visible=False h=480 list need=762 got=762
+    chain: QWidget# h=257 hfw=257 hint=321 min=0 | Card#card h=337 hfw=337 hint=401 min=0 | QWidget# h=1365 hfw=1365 hint=1511 min=0 | Columns# h=1365 hfw=1365 hint=1511 min=0 | QWidget#transparent h=1583 hfw=1583 hint=1697 min=0 | QWidget# h=1627 hfw=1627 hint=1741 min=0 | ScrollContent#content h=2180 hfw=2014 hint=2180 min=2180 | QWidget#qt_scrollarea_viewport h=499 hfw=-1 hint=-1 min=0 | QScrollArea# h=499 hfw=-1 hint=408 min=0
+[opened] header need=69/69 got=69 title h=20 sub y=45 h=16 dropdown=412 list area visible=True h=337 list need=762 got=762
+    chain: QWidget# h=594 hfw=594 hint=658 min=0 | Card#card h=674 hfw=674 hint=738 min=0 | QWidget# h=1702 hfw=1702 hint=1848 min=0 | Columns# h=1702 hfw=1702 hint=1848 min=0 | QWidget#transparent h=1920 hfw=1920 hint=2034 min=0 | QWidget# h=1964 hfw=1964 hint=2078 min=0 | ScrollContent#content h=2517 hfw=2351 hint=2517 min=2517 | QWidget#qt_scrollarea_viewport h=499 hfw=-1 hint=-1 min=0 | QScrollArea# h=499 hfw=-1 hint=408 min=0
+[list open] squeezed labels: 0 
+chosen: deepl list visible after choose: False
+[chosen] header need=69/69 got=69 title h=20 sub y=45 h=16 dropdown=75 list area visible=False h=0 list need=762 got=762
+    chain: QWidget# h=319 hfw=319 hint=367 min=0 | Card#card h=399 hfw=399 hint=447 min=0 | QWidget# h=1427 hfw=1427 hint=1557 min=0 | Columns# h=1427 hfw=1427 hint=1557 min=0 | QWidget#transparent h=1645 hfw=1645 hint=1759 min=0 | QWidget# h=1689 hfw=1689 hint=1803 min=0 | ScrollContent#content h=2242 hfw=2076 hint=2242 min=2242 | QWidget#qt_scrollarea_viewport h=499 hfw=-1 hint=-1 min=0 | QScrollArea# h=499 hfw=-1 hint=408 min=0
+[after choosing DeepL] squeezed labels: 0 
+select open: area h=226 rows=18 scroll max=390 src moved=0
+[select open] squeezed labels: 0 
+select chose: index 0 -> 3 'Казахский' open=False
+[select closed] squeezed labels: 0 
+toggles moved: 0 
+tuning open: True
+[tuning open] squeezed labels: 0 
+[all cards open] squeezed labels: 0 
+[all cards open] stretched cards: 0 
+engine select open: area h=106 visible=True
+[engine select open] squeezed labels: 0 
+[engine select open] stretched cards: 0 
+toggles in open cards moved: 0 []
+[tuning closed] squeezed labels: 0 
+[narrow window] squeezed labels: 0 
