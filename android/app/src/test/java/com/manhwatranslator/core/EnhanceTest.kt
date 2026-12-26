@@ -31,6 +31,14 @@ class EnhanceTest {
             "THIS McDONALD'S iOS PhD 100% HP0 S1!",
             Enhance.fixCapsArtifacts("THIg McDONALD'S iOS PhD 100% HP0 S1!"),
         )
+        assertEquals(
+            "Al CARRIES 10Kg AND 500 Ml! THIS IS HEAVY!",
+            Enhance.fixCapsArtifacts("Al CARRIES 10Kg AND 500 Ml! THIg lg HEAVY!"),
+        )
+        assertEquals(
+            "Al'S BAG IS 10Kg!",
+            Enhance.fixCapsArtifacts("Al'S BAG IS 10Kg!"),
+        )
         assertEquals("안녕", Enhance.fixCapsArtifacts("안녕"))
         assertEquals("", Enhance.fixCapsArtifacts(""))
     }

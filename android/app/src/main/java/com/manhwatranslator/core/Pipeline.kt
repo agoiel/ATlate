@@ -211,7 +211,7 @@ class Pipeline(private val ctx: Context) {
             try {
                 // облака на разных языках переводятся отдельными запросами
                 for ((code, group) in todo.groupBy { it.lang.ifEmpty { src.code } }) {
-                    translateBubbles(group, s, Languages.src(code), tgt, bitmap, live)
+                    translateBubbles(group, s, Languages.src(code), tgt, bitmap, live, force)
                 }
             } catch (e: TranslateException) {
                 error = e.message ?: tr("Ошибка перевода")
@@ -285,6 +285,13 @@ class Pipeline(private val ctx: Context) {
     private fun key(s: Settings, text: String) =
         "${Languages.detect(text, Languages.src(s.sourceLang)).code}>${s.targetLang}|${s.translator}|${text.replace(Regex("\\s+"), "").lowercase()}"
 
+    /** Добавить реплику в историю без дубликатов по оригиналу. */
+    private fun remember(src: String, trText: String) {
+        history.removeAll { it.first == src }
+        history.addLast(src to trText)
+        while (history.size > Title.MAX_HISTORY) history.removeFirst()
+    }
+
     private fun processFullVision(
         bitmap: Bitmap,
         s: Settings,
@@ -302,14 +309,15 @@ class Pipeline(private val ctx: Context) {
         val skipSfx = s.skipFreeText && !screen
         val frameHash = Vision.dhash(bitmap)
         val scope = "${src.code}>${tgt.code}|${s.translator}|$glossFile|$screen|$skipSfx|${bitmap.width}x${bitmap.height}"
-        val cached = if (force) null else visionCache.get(frameHash, scope)
-        if (cached != null) {
+        val cached = visionCache.get(frameHash, scope)
+        if (cached != null && !force) {
             timings.mark("Vision (cache)")
             val elapsed = System.currentTimeMillis() - t0
             val debug = DebugInfo(emptyList(), timings.stages(), timings.totalMs(), 1, MergeStats(),
                 cached.size, cached.size, cached.size, "")
             return PageResult(cached, "", cached.size, 0L, elapsed, cached.size, "Vision · cache", debug = debug)
         }
+        val skipSrcs = if (force && cached != null) cached.map { it.text }.toHashSet() else emptySet()
 
         RateLimit.intervalMs = (s.requestIntervalSec.coerceIn(0f, 30f) * 1000).toLong()
         val collect = glossary != null && glossary.auto && tor.usesLlm && !glossFile.startsWith("universal_")
@@ -335,9 +343,10 @@ class Pipeline(private val ctx: Context) {
                 } finally {
                     if (tile !== bitmap) tile.recycle()
                 }
+                val hist = if (skipSrcs.isNotEmpty()) history.filter { it.first !in skipSrcs } else history.toList()
                 val req = TranslateRequest(
                     texts = emptyList(), src = src, tgt = tgt,
-                    history = if (n > 0) history.toList().takeLast(n) else emptyList(),
+                    history = if (n > 0) hist.takeLast(n) else emptyList(),
                     glossary = glossEntries, screen = screen, collectTerms = collect,
                     imageJpeg = jpeg, visionMode = Vision.FULL, skipSfx = skipSfx,
                 )
@@ -376,8 +385,7 @@ class Pipeline(private val ctx: Context) {
         }
         for (b in bubbles) {
             if (b.translation.isNotBlank()) {
-                history.addLast(b.text to b.translation)
-                while (history.size > Title.MAX_HISTORY) history.removeFirst()
+                remember(b.text, b.translation)
             }
         }
         persistTitle(titleId)
@@ -396,6 +404,7 @@ class Pipeline(private val ctx: Context) {
         tgt: TargetLang,
         bitmap: Bitmap? = null,
         live: Boolean = false,
+        force: Boolean = false,
     ) {
         val texts = bubbles.map { it.text }
         RateLimit.intervalMs = (s.requestIntervalSec.coerceIn(0f, 30f) * 1000).toLong()
@@ -411,9 +420,15 @@ class Pipeline(private val ctx: Context) {
         val collect = glossary != null && glossary.auto && tor.usesLlm && !glossFile.startsWith("universal_")
         val useContextVision = bitmap != null && Vision.effectiveMode(s.visionMode, tor.usesLlm, live, s.visionInLive) == Vision.CONTEXT
         val contextJpeg = if (useContextVision) Vision.prepareContextImage(bitmap!!, bubbles.map { it.box }, s.visionMaxSide) else null
+        val hist = if (force) {
+            val srcSet = texts.toHashSet()
+            history.filter { it.first !in srcSet }
+        } else {
+            history.toList()
+        }
         val req = TranslateRequest(
             texts = texts, src = src, tgt = tgt,
-            history = if (n > 0) history.toList().takeLast(n) else emptyList(),
+            history = if (n > 0) hist.takeLast(n) else emptyList(),
             glossary = found, anchored = anchored,
             screen = s.contentMode == "screen",
             collectTerms = collect,
@@ -458,8 +473,7 @@ class Pipeline(private val ctx: Context) {
             if (t.isNotBlank()) {
                 // перевод запасного переводчика в кэш не идёт: когда выбранный снова заработает, переведёт он
                 if (!usedFallback) cache[key(s, b.text)] = t
-                history.addLast(b.text to t)
-                while (history.size > Title.MAX_HISTORY) history.removeFirst()
+                remember(b.text, t)
             }
         }
     }

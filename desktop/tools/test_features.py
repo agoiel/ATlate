@@ -393,6 +393,7 @@ def test_retranslate() -> None:
     cfg.update(source_lang="en", target_lang="ru", translator="google_free", auto_lang=True)
     pipe = Pipeline(cfg)
     calls = [0]
+    seen_histories: list[list[tuple[str, str]]] = []
 
     class CountingTr:
         uses_llm = False
@@ -400,10 +401,13 @@ def test_retranslate() -> None:
 
         def translate(self, req):
             calls[0] += 1
+            seen_histories.append(list(req.history))
             return [f"Перевод #{calls[0]}" for _ in req.texts]
 
     pipe._translator = CountingTr()
     pipe._translator_key = "google_free"
+    pipe._sync_title()
+    pipe.history.append(("Earlier line", "Предыдущая строка"))
     fake_line = TextLine(Box(20, 20, 120, 24), "Hello world")
     pipe.recognize = lambda *a, **kw: ([fake_line], [], {}, 1)
     pipe._recognize_auto = lambda image, lang, mode, live, res: (lang, ([fake_line], [], {}, 1))
@@ -414,13 +418,21 @@ def test_retranslate() -> None:
     r2 = pipe.process(img, translate=True, force=False)
     pipe._auto_ok = True
     r3 = pipe.process(img, translate=True, force=True)
+    r4 = pipe.process(img, translate=True, force=True)
+    r5 = pipe.process(img, translate=True, force=True)
     check("Pipeline.process(force=True): обходит текстовый кэш и заново переводит",
-          calls[0] == 2 and r1.cache_hits == 0 and r2.cache_hits == 1 and r3.cache_hits == 0
+          calls[0] == 4 and r1.cache_hits == 0 and r2.cache_hits == 1 and r3.cache_hits == 0
           and r1.bubbles[0].translation == "Перевод #1"
           and r2.bubbles[0].translation == "Перевод #1"
           and r3.bubbles[0].translation == "Перевод #2"
+          and r5.bubbles[0].translation == "Перевод #4"
           and not pipe._auto_ok,
           f"calls={calls[0]} hits={(r1.cache_hits, r2.cache_hits, r3.cache_hits)} tr3={r3.bubbles[0].translation!r}")
+    check("Pipeline.process(force=True): не дублирует историю и не шлёт старый перевод этой реплики в контекст",
+          list(pipe.history) == [("Earlier line", "Предыдущая строка"), ("Hello world", "Перевод #4")]
+          and all(all(src != "Hello world" for src, _ in h) for h in seen_histories[1:])
+          and all(("Earlier line", "Предыдущая строка") in h for h in seen_histories[1:]),
+          f"history={list(pipe.history)!r} seen={seen_histories!r}")
     pipe.close()
 
     # 2. Отдельная кнопка «Повторить» в главном окне и в компактной панели (в Shot и Live)
@@ -492,9 +504,12 @@ def test_caps_ocr_fix() -> None:
           fix_caps_artifacts("OOTL.moe") == "OOTL.moe"
           and fix_caps_artifacts("THIg IS AT OOTL.moe OR https://SITE.COM/lg RIGHT NOW!")
           == "THIS IS AT OOTL.moe OR https://SITE.COM/lg RIGHT NOW!")
-    check("fix_caps_artifacts: не трогает обычный текст, смешанный регистр, числа и не-латиницу",
+    check("fix_caps_artifacts: не трогает обычный текст, смешанный регистр, числа, единицы, Al и не-латиницу",
           fix_caps_artifacts("This is going to be tough.") == "This is going to be tough."
           and fix_caps_artifacts("THIg McDONALD'S iOS PhD 100% HP0 S1!") == "THIS McDONALD'S iOS PhD 100% HP0 S1!"
+          and fix_caps_artifacts("Al CARRIES 10Kg AND 500 Ml! THIg lg HEAVY!")
+          == "Al CARRIES 10Kg AND 500 Ml! THIS IS HEAVY!"
+          and fix_caps_artifacts("Al'S BAG IS 10Kg!") == "Al'S BAG IS 10Kg!"
           and fix_caps_artifacts("안녕") == "안녕"
           and fix_caps_artifacts("") == "")
 

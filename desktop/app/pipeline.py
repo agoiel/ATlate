@@ -433,8 +433,8 @@ class Pipeline:
         frame_hash = vision.dhash(image)
         scope = (f"{src_code}>{cfg['target_lang']}|{cfg['translator']}|"
                  f"{self._glossary_name or ''}|{int(screen)}|{int(skip_sfx)}|{image.width}x{image.height}")
-        cached = None if force else self._vision_cache_get(frame_hash, scope)
-        if cached is not None:
+        cached = self._vision_cache_get(frame_hash, scope)
+        if cached is not None and not force:
             result.bubbles = cached
             result.line_count = len(result.bubbles)
             result.cache_hits = len(result.bubbles)
@@ -448,6 +448,7 @@ class Pipeline:
                 cache_hits=result.cache_hits, note="Vision full · cache",
             )
             return result
+        skip_srcs = {b.text for b in cached} if (force and cached is not None) else set()
 
         RateLimit.interval = max(0.0, float(cfg.get("request_interval", 1.0)))
         n_ctx = int(cfg["context_size"])
@@ -467,9 +468,10 @@ class Pipeline:
         try:
             for y_off, tile in tiles:
                 jpeg = vision.prepare_full_image(tile, max_side=max_side)
+                hist = [p for p in self.history if p[0] not in skip_srcs] if skip_srcs else list(self.history)
                 req = TranslateRequest(
                     texts=[], src=src_code, tgt=cfg["target_lang"],
-                    history=list(self.history)[-n_ctx:] if n_ctx > 0 else [],
+                    history=hist[-n_ctx:] if n_ctx > 0 else [],
                     glossary=gloss_entries, screen=screen, collect_terms=collect,
                     image_jpeg=jpeg, vision_mode=vision.VISION_FULL, skip_sfx=skip_sfx,
                 )
@@ -500,7 +502,7 @@ class Pipeline:
             self._grow_glossary(glossary, all_terms, [b.text for b in result.bubbles], cfg["target_lang"])
         for b in result.bubbles:
             if b.translation:
-                self.history.append((b.text, b.translation))
+                self._remember(b.text, b.translation)
         self._persist_title(title_id)
         result.glossary_added = self.glossary_added
         result.source_detected = self.last_detected
@@ -613,7 +615,7 @@ class Pipeline:
                 for b in todo:
                     groups.setdefault(b.lang or lang, []).append(b)
                 for code, group in groups.items():
-                    self._translate(group, code, image=image, live=live)
+                    self._translate(group, code, image=image, live=live, force=force)
             except TranslateError as e:
                 result.error = str(e)
             self._persist_title(title_id)
@@ -691,8 +693,14 @@ class Pipeline:
         src = languages.detect(text, c['source_lang'])
         return f"{src}>{c['target_lang']}|{c['translator']}|{_norm(text)}"
 
+    def _remember(self, src: str, tr_text: str) -> None:
+        """Добавить реплику в историю без дубликатов по оригиналу."""
+        for pair in [p for p in self.history if p[0] == src]:
+            self.history.remove(pair)
+        self.history.append((src, tr_text))
+
     def _translate(self, bubbles, src_code: str, image: Image.Image | None = None,
-                   live: bool = False) -> None:
+                   live: bool = False, force: bool = False) -> None:
         cfg = self.cfg
         texts = [b.text for b in bubbles]
         glossary = self._load_glossary()
@@ -702,9 +710,14 @@ class Pipeline:
         tor = self.translator
 
         n_ctx = int(cfg["context_size"])
+        if force:
+            src_set = set(texts)
+            hist = [p for p in self.history if p[0] not in src_set]
+        else:
+            hist = list(self.history)
         req = TranslateRequest(
             texts=texts, src=src_code, tgt=cfg["target_lang"],
-            history=list(self.history)[-n_ctx:] if n_ctx > 0 else [],
+            history=hist[-n_ctx:] if n_ctx > 0 else [],
             screen=cfg.get("content_mode") == "screen",
         )
         if image is not None and self._vision_mode(live=live) == vision.VISION_CONTEXT:
@@ -740,6 +753,6 @@ class Pipeline:
                 # эти реплики переведёт он
                 if not fallback:
                     self.cache[self._cache_key(b.text)] = t
-                self.history.append((b.text, t))
+                self._remember(b.text, t)
         while len(self.cache) > 3000:
             self.cache.popitem(last=False)

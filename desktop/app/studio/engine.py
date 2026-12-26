@@ -133,7 +133,7 @@ def translate(pipeline: Pipeline, blocks: list[Block], force: bool = False,
     error = ""
     try:
         for code, group in groups.items():
-            pipeline._translate(group, code, image=image)
+            pipeline._translate(group, code, image=image, force=force)
     except TranslateError as e:
         error = str(e)
     for it in todo:
@@ -181,8 +181,23 @@ def _box_iou(a: Box, b: Box) -> float:
     return inter / union
 
 
+def _box_overlap(a: Box, b: Box) -> float:
+    """Доля пересечения относительно меньшей рамки (устойчиво к сдвигу/масштабу рамки)."""
+    ix1, iy1 = max(a.x, b.x), max(a.y, b.y)
+    ix2, iy2 = min(a.x2, b.x2), min(a.y2, b.y2)
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    if inter <= 0.0:
+        return 0.0
+    small = max(1e-6, min(a.w * a.h, b.w * b.h))
+    return inter / small
+
+
 def _merge_manual_edits(old_blocks: list[Block], new_blocks: list[Block]) -> list[Block]:
-    """Перенести ручные правки и ручные блоки со старой частичной страницы на новый набор блоков."""
+    """Перенести ручные правки и блоки со старой частичной страницы на новый набор блоков.
+
+    - При совпадении рамки или текста переносит правки оригинала, перевода, стиля и угла.
+    - Старые блоки, не найденные в новом проходе (и ручные блоки), не теряются.
+    """
     used: set[int] = set()
     extras: list[Block] = []
     for old in old_blocks:
@@ -196,14 +211,20 @@ def _merge_manual_edits(old_blocks: list[Block], new_blocks: list[Block]) -> lis
             if i in used:
                 continue
             iou = _box_iou(old.box, blk.box)
+            ov = _box_overlap(old.box, blk.box)
             same_src = bool(old_src and old_src == blk.source.strip())
-            score = iou + (0.5 if same_src else 0.0)
-            if (iou >= 0.4 or same_src) and score > best_score:
+            score = max(iou, ov * 0.8) + (0.5 if same_src else 0.0)
+            if (iou >= 0.3 or ov >= 0.5 or same_src) and score > best_score:
                 best_score = score
                 best_idx = i
         if best_idx >= 0:
             used.add(best_idx)
             dst = new_blocks[best_idx]
+            dst.id = old.id
+            if old_src:
+                dst.source = old.source
+                if old.lang:
+                    dst.lang = old.lang
             if old.translation:
                 dst.translation = old.translation
             dst.enabled = old.enabled
@@ -213,6 +234,17 @@ def _merge_manual_edits(old_blocks: list[Block], new_blocks: list[Block]) -> lis
             dst.font = old.font
             dst.clean = old.clean
             dst.area = old.area
+            if old.angle != old.src_angle:
+                dst.angle = old.angle
+        else:
+            has_edits = bool(
+                old_src or old.translation.strip() or not old.enabled
+                or old.size or old.color or old.outline != "auto"
+                or old.font or old.clean != "auto" or old.area is not None
+                or old.angle != old.src_angle
+            )
+            if has_edits:
+                extras.append(old)
     return new_blocks + extras
 
 

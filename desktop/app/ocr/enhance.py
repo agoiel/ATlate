@@ -166,13 +166,14 @@ _TOKEN_EDGE = re.compile(r"^([^A-Za-z0-9']*)([A-Za-z0-9'\-]+)([^A-Za-z0-9']*)$")
 _CAPS_ZERO = re.compile(r"(?<=[A-Z])0(?=[A-Z])")
 _CAPS_ONE = re.compile(r"(?<=[A-Z])1(?=[A-Z])")
 _CONFUSABLE_SOLO = {"l": "I", "lg": "IS"}
+_CAPS_EXCEPTIONS = {"Al", "Al'S", "Kg", "Mg", "Ml", "Dl", "Cl"}
 
 
 def fix_caps_artifacts(text: str) -> str:
     """Исправить частые артефакты OCR в КАПС-шрифтах манхвы/комиксов (THIg lg → THIS IS).
 
     Срабатывает только для облаков, где ≥ 70 % латинских букв — заглавные.
-    Не трогает ссылки/домены (OOTL.moe), числа (100, LV10, 1st) и смешанный регистр (McDONALD, iOS).
+    Не трогает ссылки/домены (OOTL.moe), числа/единицы (100, LV10, 1st, 10Kg), имя Al и смешанный регистр (McDONALD, iOS).
     """
     if not text:
         return text
@@ -192,6 +193,8 @@ def fix_caps_artifacts(text: str) -> str:
         lead, core, trail = edge.groups()
         if core in _CONFUSABLE_SOLO:
             return f"{lead}{_CONFUSABLE_SOLO[core]}{trail}"
+        if core[0].isdigit() or core in _CAPS_EXCEPTIONS:
+            return tok
         if not any("A" <= ch <= "Z" for ch in core):
             return tok
         lowers = {ch for ch in core if "a" <= ch <= "z"}
