@@ -1,6 +1,5 @@
 package com.manhwatranslator.core
 
-import com.sun.net.httpserver.HttpServer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -8,7 +7,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
-import java.net.InetSocketAddress
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 
 class TranslatorsTest {
@@ -109,6 +111,84 @@ class TranslatorsTest {
         assertEquals("text", clUser.getJSONObject(1).getString("type"))
     }
 
+    private fun withMockServer(
+        handler: (auth: String, body: String) -> Pair<Int, String>,
+        block: (baseUrl: String) -> Unit,
+    ) {
+        val ss = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val thread = Thread {
+            while (!ss.isClosed) {
+                val sock = try {
+                    ss.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                try {
+                    sock.soTimeout = 5000
+                    val inp = BufferedInputStream(sock.getInputStream())
+                    val headerBytes = ByteArrayOutputStream()
+                    var prev = 0
+                    while (true) {
+                        val b = inp.read()
+                        if (b == -1) break
+                        headerBytes.write(b)
+                        prev = (prev shl 8) or (b and 0xFF)
+                        if (prev == 0x0D0A0D0A) break
+                    }
+                    val headerText = String(headerBytes.toByteArray(), StandardCharsets.UTF_8)
+                    var contentLength = 0
+                    var auth = ""
+                    for (line in headerText.split("\r\n")) {
+                        val colon = line.indexOf(':')
+                        if (colon <= 0) continue
+                        val name = line.substring(0, colon).trim().lowercase()
+                        val value = line.substring(colon + 1).trim()
+                        if (name == "content-length") contentLength = value.toIntOrNull() ?: 0
+                        if (name == "authorization") auth = value
+                    }
+                    val bodyBuf = ByteArray(contentLength)
+                    var read = 0
+                    while (read < contentLength) {
+                        val r = inp.read(bodyBuf, read, contentLength - read)
+                        if (r <= 0) break
+                        read += r
+                    }
+                    val reqBody = String(bodyBuf, 0, read, StandardCharsets.UTF_8)
+                    val (status, resp) = handler(auth, reqBody)
+                    val respBytes = resp.toByteArray(StandardCharsets.UTF_8)
+                    val statusText = if (status == 200) "OK" else "Error"
+                    val respHead = "HTTP/1.1 $status $statusText\r\n" +
+                        "Content-Type: application/json\r\n" +
+                        "Content-Length: ${respBytes.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                    sock.getOutputStream().use { out ->
+                        out.write(respHead.toByteArray(StandardCharsets.US_ASCII))
+                        out.write(respBytes)
+                        out.flush()
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    try {
+                        sock.close()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            block("http://127.0.0.1:${ss.localPort}/v1")
+        } finally {
+            try {
+                ss.close()
+            } catch (_: Exception) {
+            }
+            thread.join(1000)
+        }
+    }
+
     @Test
     fun openAiCompatHandlesArrayContentNullContentAndContextVisionFallback() {
         val prevInterval = RateLimit.intervalMs
@@ -117,55 +197,49 @@ class TranslatorsTest {
         val seenAuth = mutableListOf<String>()
         val seenBodies = mutableListOf<String>()
 
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/v1/chat/completions") { ex ->
-            seenAuth.add(ex.requestHeaders.getFirst("Authorization").orEmpty())
-            val reqBody = ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
-            seenBodies.add(reqBody)
-            val (status, resp) = when (mode[0]) {
-                "array" -> 200 to """{"choices":[{"message":{"content":[{"type":"text","text":"{\"translations\": ["},{"type":"text","text":null},{"type":"image_url","text":"ignored"},{"type":"text","text":"\"Ок\"]}"}]},"finish_reason":"stop"}]}"""
-                "null" -> 200 to """{"choices":[{"message":{"content":null},"finish_reason":"stop"}]}"""
-                "vision_fallback" -> {
-                    if (reqBody.contains("image_url")) 400 to """{"error":{"message":"images not supported"}}"""
-                    else 200 to """{"choices":[{"message":{"content":"{\"translations\": [\"С фолбэком\"]}"},"finish_reason":"stop"}]}"""
-                }
-                else -> 500 to "{}"
-            }
-            val bytes = resp.toByteArray(StandardCharsets.UTF_8)
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(status, bytes.size.toLong())
-            ex.responseBody.use { it.write(bytes) }
-        }
-        server.start()
         try {
-            val baseUrl = "http://127.0.0.1:${server.address.port}/v1"
-            val tor = OpenAICompatTranslator(baseUrl, "sk-local-test", "test-model")
+            withMockServer(
+                handler = { auth, reqBody ->
+                    seenAuth.add(auth)
+                    seenBodies.add(reqBody)
+                    when (mode[0]) {
+                        "array" -> 200 to """{"choices":[{"message":{"content":[{"type":"text","text":"{\"translations\": ["},{"type":"text","text":null},{"type":"image_url","text":"ignored"},{"type":"text","text":"\"Ок\"]}"}]},"finish_reason":"stop"}]}"""
+                        "null" -> 200 to """{"choices":[{"message":{"content":null},"finish_reason":"stop"}]}"""
+                        "vision_fallback" -> {
+                            if (reqBody.contains("image_url")) 400 to """{"error":{"message":"images not supported"}}"""
+                            else 200 to """{"choices":[{"message":{"content":"{\"translations\": [\"С фолбэком\"]}"},"finish_reason":"stop"}]}"""
+                        }
+                        else -> 500 to "{}"
+                    }
+                },
+            ) { baseUrl ->
+                val tor = OpenAICompatTranslator(baseUrl, "sk-local-test", "test-model")
 
-            // 1. content как массив частей (как у части OpenAI-совместимых провайдеров)
-            val out = tor.translate(TranslateRequest(listOf("Ok"), en, ru))
-            assertEquals(listOf("Ок"), out)
-            assertEquals("Bearer sk-local-test", seenAuth.first())
+                // 1. content как массив частей (как у части OpenAI-совместимых провайдеров)
+                val out = tor.translate(TranslateRequest(listOf("Ok"), en, ru))
+                assertEquals(listOf("Ок"), out)
+                assertEquals("Bearer sk-local-test", seenAuth.first())
 
-            // 2. content == null даёт понятную TranslateException
-            mode[0] = "null"
-            try {
-                tor.translate(TranslateRequest(listOf("Ok"), en, ru))
-                fail("Expected TranslateException on null content")
-            } catch (_: TranslateException) {
+                // 2. content == null даёт понятную TranslateException
+                mode[0] = "null"
+                try {
+                    tor.translate(TranslateRequest(listOf("Ok"), en, ru))
+                    fail("Expected TranslateException on null content")
+                } catch (_: TranslateException) {
+                }
+
+                // 3. HTTP 400 на Context Vision откатывается на текстовый запрос и ставит visionFallback=true
+                mode[0] = "vision_fallback"
+                val vreq = TranslateRequest(
+                    listOf("Hello"), en, ru,
+                    imageJpeg = byteArrayOf(1, 2, 3), visionMode = Vision.CONTEXT,
+                )
+                val vout = tor.translate(vreq)
+                assertEquals(listOf("С фолбэком"), vout)
+                assertTrue(vreq.visionFallback)
+                assertFalse(seenBodies.last().contains("image_url"))
             }
-
-            // 3. HTTP 400 на Context Vision откатывается на текстовый запрос и ставит visionFallback=true
-            mode[0] = "vision_fallback"
-            val vreq = TranslateRequest(
-                listOf("Hello"), en, ru,
-                imageJpeg = byteArrayOf(1, 2, 3), visionMode = Vision.CONTEXT,
-            )
-            val vout = tor.translate(vreq)
-            assertEquals(listOf("С фолбэком"), vout)
-            assertTrue(vreq.visionFallback)
-            assertFalse(seenBodies.last().contains("image_url"))
         } finally {
-            server.stop(0)
             RateLimit.intervalMs = prevInterval
         }
     }
