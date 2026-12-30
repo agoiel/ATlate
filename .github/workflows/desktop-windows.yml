@@ -46,6 +46,9 @@ jobs:
       - name: FriBiDi for Arabic and Thai text layout (the same step as in the release build)
         shell: pwsh
         run: ./tools/get_fribidi.ps1
+      - name: TinyASR native library (Telegram on-device speech recognition)
+        shell: pwsh
+        run: ./tools/get_tinyasr.ps1
       - name: Hotkeys with English and Russian keyboard layouts
         run: python tools/test_hotkeys_win.py
       - name: Languages, translator requests, glossary
@@ -121,7 +124,9 @@ jobs:
             --collect-data faster_whisper --collect-binaries ctranslate2 --collect-binaries onnxruntime `
             --exclude-module av --exclude-module hf_xet --exclude-module pandas tools/frozen_check.py
           $wav = if (Test-Path ../out/voice_audio/en_bridge.wav) { "../out/voice_audio/en_bridge.wav" } else { "" }
-          ../out/frozen/frozen_check/frozen_check.exe --voice ../out/voice/models/whisper-base $wav
+          $extra = @("--tinyasr", "../out/voice/models/tinyasr")
+          if ($wav) { $extra += $wav }
+          ../out/frozen/frozen_check/frozen_check.exe --voice ../out/voice/models/whisper-base $wav @extra
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Write-Host "frozen size: $([math]::Round((Get-ChildItem -Recurse ../out/frozen | Measure-Object Length -Sum).Sum / 1MB)) MB"
           Remove-Item -Recurse -Force ../out/frozen, ../out/frozen-build

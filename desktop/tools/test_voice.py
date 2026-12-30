@@ -270,6 +270,18 @@ def glossary_checks(cfg) -> None:
     check("ИИ-переводчик получает слова словаря списком, фразу — как есть",
           seen.get("l") == (None, ["го", "катка", "мид"]), str(seen.get("l")))
 
+    # TinyASR: покрытие всех языков «Голоса в чат», склейка join=True и расчёт размера пакетов
+    from app import tinyasr
+    vlangs = set(languages.voice_languages())
+    missing_packs = sorted(vlangs - set(tinyasr.LANG_PACKS))
+    check("TinyASR: все языки «Голоса в чат» покрыты языковыми пакетами", not missing_packs, str(missing_packs))
+    check("TinyASR: _join_words уважает join=True (CJK/тайский без лишних пробелов)",
+          tinyasr._join_words([{"text": "Hello"}, {"text": "world"}, {"text": "!", "join": True}]) == "Hello world!"
+          and tinyasr._join_words([{"text": "你"}, {"text": "好", "join": True}, {"text": "。", "join": True}]) == "你好。")
+    check("TinyASR: для RU+EN нужен один пакет en-ru-uk (~39 МБ), для RU+KO — два (~75 МБ)",
+          tinyasr.download_mb(("ru", "en")) == 39 and tinyasr.download_mb(("ru", "ko")) == 75,
+          f"ru+en={tinyasr.download_mb(('ru', 'en'))} ru+ko={tinyasr.download_mb(('ru', 'ko'))}")
+
 
 def tabs() -> None:
     """Вкладки «Скриншот | Live | Голос» в настоящем окне."""
@@ -412,7 +424,7 @@ def chain(audio_dir: Path | None, have_model: bool) -> None:
 
     # модели нет — понятная ошибка
     real_ready = voice.model_ready
-    voice.model_ready = lambda name: False
+    voice.model_ready = lambda name, *a, **kw: False
     ctl.press("")
     voice.model_ready = real_ready
     check("модель не скачана — плашка с подсказкой, запись не начинается",
@@ -469,14 +481,55 @@ def chain(audio_dir: Path | None, have_model: bool) -> None:
     ctl.shutdown()
 
 
+def test_tinyasr(audio_dir: Path | None) -> None:
+    """Скачивание и реальное распознавание через нативную tinyasr.dll (если собрана в libs/)."""
+    if not voice.tinyasr_available():
+        print("     tinyasr.dll не найдена — живой тест TinyASR пропущен")
+        return
+    voice.MODELS_DIR = out / "models"
+    if not voice.model_ready("tinyasr", ("ru", "en")):
+        seen = []
+        t0 = time.time()
+        try:
+            voice.download_model("tinyasr", lambda a, b: seen.append((a, b)), langs=("ru", "en"))
+        except voice.VoiceError as e:
+            check("TinyASR: модель en-ru-uk скачивается", False, str(e))
+            return
+        ok = voice.model_ready("tinyasr", ("ru", "en")) and bool(seen)
+        check("TinyASR: модель en-ru-uk скачивается", ok,
+              f"{seen[-1][0] / 1e6:.0f} МБ за {time.time() - t0:.0f} с" if seen else "пусто")
+        if not ok:
+            return
+    rec = voice.Recognizer()
+    try:
+        for name, sig in (("тишина", np.zeros(voice.RATE * 2, np.float32)), ("шум", noise(3, 0.02)),
+                          ("гул 50 Гц", (np.sin(2 * np.pi * 50 * np.arange(voice.RATE * 3) / voice.RATE) * 0.05
+                                         ).astype(np.float32))):
+            h = rec.recognize(sig, "tinyasr", "ru", "en")
+            check(f"TinyASR {name}: ничего не выдумано", h.text == "", repr(h.text))
+        if audio_dir is not None:
+            for fname, (lang, words) in CASES.items():
+                path = audio_dir / fname
+                if not path.exists():
+                    continue
+                t0 = time.time()
+                h = rec.recognize(phrase(load_wav(path)), "tinyasr", "ru", "en")
+                low = h.text.lower()
+                check(f"TinyASR {fname}: язык и слова", h.lang == lang and all(w in low for w in words),
+                      f"{h.lang} {h.text!r} {time.time() - t0:.2f} с")
+    finally:
+        rec.unload()
+
+
 def main() -> int:
     offline()
     audio_dir = Path(AUDIO_ARG) if AUDIO_ARG else None
-    have = voice.available() and model() is not None
+    have = voice.whisper_available() and voice.available() and model() is not None
     if not voice.available():
         print("     faster-whisper или sounddevice не установлены — распознавание не проверяется")
     if have:
         recognition(audio_dir)
+    test_tinyasr(audio_dir)
     chain(audio_dir, have)
     tabs()
     failed = [r for r in rows if not r[0]]

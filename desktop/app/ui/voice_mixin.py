@@ -58,9 +58,12 @@ class VoiceMixin:
         c = self.cfg
         key = c["hotkeys"].get("voice", "")
         on = bool(c.get("voice_enabled"))
+        name = voice.effective_model(c)
+        langs = voice.model_langs(c)
+        ready = voice.model_ready(name, langs) if name == "tinyasr" else voice.model_ready(name)
         if not voice.available():
             self.chip.set(False, tr("Распознавания речи нет в этой сборке"))
-        elif not voice.model_ready(c.get("voice_model", "base")):
+        elif not ready:
             self.chip.set(False, tr("Голос в чат · модель распознавания не скачана"))
         elif on and key:
             self.chip.set(True, tr("Голос в чат включён · {0}", pretty(key)))
@@ -143,12 +146,16 @@ class VoiceMixin:
     def _build_voice_speech(self) -> Card:
         c = self.cfg
         card = Card(tr("Распознавание речи"), tr("Прямо на компьютере, без интернета"), "tune")
-        model = Dropdown(tr("Модель"), [
-            ("base", tr("Быстрое · {0} МБ", voice.MODELS["base"]["mb"]),
-             tr("Фраза распознаётся за 1–2 секунды"), ""),
-            ("small", tr("Точное · {0} МБ", voice.MODELS["small"]["mb"]),
-             tr("Лучше понимает быструю и невнятную речь, но в 2–3 раза дольше"), ""),
-        ], c.get("voice_model", "base"))
+        opts = []
+        if voice.tinyasr_available():
+            opts.append(("tinyasr", tr("TinyASR (Telegram) · ~{0} МБ", voice.model_mb("tinyasr", voice.model_langs(c))),
+                         tr("Рекомендуется: быстрее и точнее на русском, меньше памяти"), ""))
+        if voice.whisper_available():
+            opts.append(("base", tr("Быстрое · {0} МБ", voice.MODELS["base"]["mb"]),
+                         tr("Фраза распознаётся за 1–2 секунды"), ""))
+            opts.append(("small", tr("Точное · {0} МБ", voice.MODELS["small"]["mb"]),
+                         tr("Лучше понимает быструю и невнятную речь, но в 2–3 раза дольше"), ""))
+        model = Dropdown(tr("Модель"), opts, voice.effective_model(c))
         model.changed.connect(self._set_voice_model)
         card.add(model)
         self.voice_model_note = caption("")
@@ -284,6 +291,8 @@ class VoiceMixin:
         self.cfg.save()
         if refill:
             self._fill_voice_glossaries()
+        if key in ("voice_my_lang", "voice_chat_lang") and voice.effective_model(self.cfg) == "tinyasr":
+            self.voice.preload()
         self._refresh_voice()
 
     def _set_voice_hotkey(self, value: str) -> None:
@@ -314,18 +323,27 @@ class VoiceMixin:
         if languages.whisper_code(mine) == languages.whisper_code(chat):
             note += " " + tr("Сейчас языки совпадают — фраза будет копироваться без перевода.")
         self.voice_tor_note.setText(note)
-        name = c.get("voice_model", "base")
-        mb = voice.MODELS.get(name, voice.MODELS["base"])["mb"]
+        name = voice.effective_model(c)
+        langs = (mine, chat)
+        mb = voice.model_mb(name, langs)
+        missing_mb = voice.model_mb(name, langs, missing_only=True) if name == "tinyasr" else mb
+        ready = voice.model_ready(name, langs) if name == "tinyasr" else voice.model_ready(name)
         dl = self._voice_dl if self._voice_dl is not None and self._voice_dl.running else None
         if dl is not None:
             self.voice_model_note.setText(tr("Скачивание модели… {0} %", self._voice_pct))
             set_pill(self.voice_dl_btn, tr("Отменить"), "outline", "stop")
             self.voice_dl_btn.setVisible(True)
-        elif voice.model_ready(name):
-            self.voice_model_note.setText(tr("Модель скачана ({0} МБ) — можно пользоваться.", mb))
+        elif ready:
+            if name == "tinyasr":
+                self.voice_model_note.setText(tr("Модель для выбранных языков скачана — можно пользоваться."))
+            else:
+                self.voice_model_note.setText(tr("Модель скачана ({0} МБ) — можно пользоваться.", mb))
             self.voice_dl_btn.setVisible(False)
         else:
-            self.voice_model_note.setText(tr("Модель распознавания скачивается один раз: {0} МБ.", mb))
+            if name == "tinyasr" and missing_mb < mb:
+                self.voice_model_note.setText(tr("Для выбранных языков нужно докачать пакет: ~{0} МБ.", missing_mb))
+            else:
+                self.voice_model_note.setText(tr("Модель распознавания скачивается один раз: {0} МБ.", missing_mb))
             set_pill(self.voice_dl_btn, tr("Скачать модель"), "primary", "download")
             self.voice_dl_btn.setVisible(True)
         self.voice_gloss_note.setText(self._voice_glossary_text())
@@ -347,7 +365,7 @@ class VoiceMixin:
         if self._voice_dl is not None and self._voice_dl.running:
             self._voice_dl.cancel()
             return
-        dl = ModelDownload(self.cfg.get("voice_model", "base"), self)
+        dl = ModelDownload(voice.effective_model(self.cfg), self, langs=voice.model_langs(self.cfg))
         dl.progress.connect(self._on_voice_progress)
         dl.done.connect(self._on_voice_downloaded)
         dl.failed.connect(lambda msg: (self._set_status(msg, True), self._refresh_voice()))

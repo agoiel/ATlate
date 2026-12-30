@@ -91,10 +91,15 @@ jobs:
         continue-on-error: true
         run: ./tools/get_fribidi.ps1
 
+      - name: TinyASR native library (speech recognition)
+        # без неё «Голос в чат» откатится на Whisper
+        continue-on-error: true
+        run: ./tools/get_tinyasr.ps1
+
       - name: Build exe
         run: |
           $libs = @()
-          if (Test-Path libs/libfribidi-0.dll) { $libs = @("--add-data", "libs;libs") }
+          if (Test-Path libs) { $libs = @("--add-data", "libs;libs") }
           python -m PyInstaller --noconfirm --clean --windowed --name ATlate `
             --icon icon.ico --add-data "icon.png;." @libs `
             --collect-all winrt --collect-data pyphen `

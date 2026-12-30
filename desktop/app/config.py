@@ -148,7 +148,7 @@ DEFAULTS: dict = {
     "voice_enabled": False,
     "voice_my_lang": "",              # на каком языке говорю (пусто — язык интерфейса)
     "voice_chat_lang": "en",          # на какой язык переводить для чата игры
-    "voice_model": "base",            # base — быстрая модель распознавания | small — точная
+    "voice_model": "tinyasr",         # tinyasr (Telegram) | base (Whisper) | small (Whisper)
     "voice_mic": "",                  # микрофон по имени (пусто — как в системе)
     "voice_sounds": True,             # звуковые сигналы «слушаю» и «готово»
     "voice_glossary": "game_ru_en.json",   # словарь для чата: файл в папке glossaries (пусто — без словаря)
