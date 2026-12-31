@@ -808,8 +808,8 @@ def test_vision_and_pipeline_hardening() -> None:
     idx_start2 = order_events.index("start:2") if "start:2" in order_events else 999
     idx_fin0 = order_events.index("finish:0") if "finish:0" in order_events else -1
     check("Pipeline.recognize (FIRST_COMPLETED): 3-й проход стартует до окончания медленного 1-го, порядок passes сохранён",
-          _th == 2 and idx_start2 < idx_fin0 and [p.key for p in passes] == ["orig", "inv", "local"],
-          f"th={_th} events={order_events} keys={[p.key for p in passes]}")
+          _th == 2 and idx_start2 < idx_fin0 and [p.variant for p in passes] == ["orig", "inv", "local"],
+          f"th={_th} events={order_events} variants={[p.variant for p in passes]}")
 
 
 def main() -> int:
