@@ -22,20 +22,16 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
 import com.manhwatranslator.core.DevLog
+import com.manhwatranslator.core.History
 import com.manhwatranslator.core.I18n
 import com.manhwatranslator.core.Languages
 import com.manhwatranslator.core.PageResult
-import com.manhwatranslator.core.TitleStore
-import com.manhwatranslator.core.History
-import com.manhwatranslator.core.Timings
-import com.manhwatranslator.core.tr
-import com.manhwatranslator.core.trf
 import com.manhwatranslator.core.Pipeline
 import com.manhwatranslator.core.Settings
-import com.manhwatranslator.core.Bubble
-import com.manhwatranslator.core.Vocabulary
-import com.manhwatranslator.core.Word
-import com.manhwatranslator.core.wordsOf
+import com.manhwatranslator.core.Timings
+import com.manhwatranslator.core.TitleStore
+import com.manhwatranslator.core.tr
+import com.manhwatranslator.core.trf
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
@@ -55,7 +51,6 @@ class OverlayService : Service() {
         const val EXTRA_DATA = "data"
         private const val CHANNEL = "overlay"
         private const val NOTIF_ID = 1
-        private const val LIVE_INTERVAL_MS = 700L
 
         @Volatile var running = false
             private set
@@ -64,6 +59,8 @@ class OverlayService : Service() {
     private lateinit var wm: WindowManager
     private lateinit var settings: Settings
     private lateinit var pipeline: Pipeline
+    private lateinit var words: OverlayWords
+    private lateinit var live: OverlayLive
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
 
@@ -74,31 +71,13 @@ class OverlayService : Service() {
     private var selectView: RegionSelectView? = null
     private var menu: ButtonMenu? = null
     private var debugPanel: DebugPanel? = null
+    private var debugWrap: View? = null
     private var busy = false
     private var configGen = 0
     private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
     private val orientationRegions = HashMap<Int, Rect?>()
     private var lastSourceShown = ""        // какой язык, определённый переводчиком, уже показан
     private var shownResult: PageResult? = null   // перевод, который сейчас на экране (для «Копировать перевод»)
-
-    // ---- «Слова на экране»: окна касаний над плашками и кнопки над выбранным словом
-    private val touchViews = ArrayList<View>()
-    private var chips: WordChipsView? = null
-    private var picked: Triple<Int, Bubble, Word>? = null   // номер облака, облако, слово
-    private var pickedRegion = Rect()
-    private val dismissChips = Runnable { closeWordChips() }
-
-    // ---- режим Live
-    private var liveOn = false
-    private var liveShown = false             // перевод показан и страница не двигалась
-    private var prevThumb: IntArray? = null   // предыдущий кадр (уменьшенный)
-    private var baseThumb: IntArray? = null   // кадр сразу после показа перевода
-    private val liveTick = object : Runnable {
-        override fun run() {
-            liveStep()
-            if (liveOn) main.postDelayed(this, LIVE_INTERVAL_MS)
-        }
-    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -109,6 +88,27 @@ class OverlayService : Service() {
         I18n.init(this)
         pipeline = Pipeline(this)
         lastOrientation = resources.configuration.orientation
+        words = OverlayWords(
+            ctx = this,
+            wm = wm,
+            settings = settings,
+            main = main,
+            overlayParams = ::overlayParams,
+            getTranslationView = { translationView },
+            getButton = { button to buttonParams },
+            isRunning = { running },
+            runWorker = ::runWorker,
+            onSwipeClear = { clearTranslation(); updateButton() },
+        )
+        live = OverlayLive(
+            main = main,
+            canStep = { !busy && selectView == null && menu == null },
+            sampleGray = { r, size -> capturer?.sampleGray(r, size) },
+            getRegion = { settings.region },
+            onClearForMove = { clearTranslation(); updateButton() },
+            onTriggerTranslate = { translate(fromLive = true) },
+            onStateChanged = ::updateButton,
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -157,7 +157,7 @@ class OverlayService : Service() {
         }
         if (button == null) showButton()
         running = true
-        if (settings.translateMode == "live") setLive(true)
+        if (settings.translateMode == "live") live.setEnabled(true)
         return START_NOT_STICKY
     }
 
@@ -182,9 +182,7 @@ class OverlayService : Service() {
         val newH = capturer?.height ?: resources.displayMetrics.heightPixels
         clearTranslation()
         busy = false
-        liveShown = false
-        prevThumb = null
-        baseThumb = null
+        live.resetFrameState()
 
         val orientChanged = newConfig.orientation != lastOrientation || (oldW > 0 && (newW != oldW || newH != oldH))
         if (orientChanged) {
@@ -198,7 +196,7 @@ class OverlayService : Service() {
                 val r = settings.region
                 if (r != null && (r.right > newW || r.bottom > newH)) {
                     settings.region = null
-                    if (liveOn) setLive(false)
+                    if (live.isOn) live.setEnabled(false)
                     toast(tr("Экран повёрнут — выделите область для новой ориентации"))
                 }
             }
@@ -215,7 +213,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         running = false
-        liveOn = false
+        live.stopSilent()
         main.removeCallbacksAndMessages(null)
         removeViews()
         capturer?.stop()
@@ -309,7 +307,7 @@ class OverlayService : Service() {
     private fun removeViews() {
         closeMenu()
         closeDebugPanel()
-        removeWordTouch()
+        words.removeWordTouch()
         listOf<View?>(selectView, translationView, button).forEach { v ->
             if (v != null) try { wm.removeView(v) } catch (_: Exception) {}
         }
@@ -320,7 +318,7 @@ class OverlayService : Service() {
 
     private fun stopEverything() {
         running = false
-        liveOn = false
+        live.stopSilent()
         main.removeCallbacksAndMessages(null)
         removeViews()
         capturer?.stop()
@@ -332,158 +330,20 @@ class OverlayService : Service() {
     private fun updateButton() {
         button?.busy = busy
         button?.showingTranslation = translationView?.hasContent == true
-        button?.live = if (settings.translateMode == "live") liveOn else null
+        button?.live = if (settings.translateMode == "live") live.isOn else null
     }
 
     /** Убрать перевод с экрана (вместе с окнами касаний над плашками и кнопками над словом). */
     private fun clearTranslation() {
-        removeWordTouch()
+        words.removeWordTouch()
         translationView?.clear()
-    }
-
-    // ---------------------------------------------------------------- слова на экране
-    /** Окна касаний ровно над плашками: удержание пальца на слове — «Копировать» и «В словарик». */
-    private fun addWordTouch(region: Rect) {
-        removeWordTouch()
-        val tv = translationView ?: return
-        if (!settings.wordTouch || !tv.hasContent) return
-        for ((index, r) in tv.plateRects()) {
-            val v = WordTouchView(this,
-                onLongPress = { x, y -> pickWord(index, x, y, region) },
-                onTap = { x, y -> if (picked?.first == index) pickWord(index, x, y, region) else closeWordChips() },
-                onSwipe = {
-                    // палец повели по плашке — листают главу: убираем перевод, следующий жест уже листает
-                    closeWordChips()
-                    clearTranslation()
-                    updateButton()
-                })
-            val p = overlayParams(r.width().toInt().coerceAtLeast(1), r.height().toInt().coerceAtLeast(1), 0)
-            p.x = r.left.toInt()
-            p.y = r.top.toInt()
-            try {
-                wm.addView(v, p)
-                touchViews.add(v)
-            } catch (_: Exception) {
-            }
-        }
-        // кнопка стоит над плашкой — поднимаем её поверх окон касаний, иначе её не нажать
-        val b = button
-        val bp = buttonParams
-        if (b != null && bp != null) {
-            val br = android.graphics.RectF(bp.x.toFloat(), bp.y.toFloat(), (bp.x + b.sizePx).toFloat(), (bp.y + b.sizePx).toFloat())
-            if (tv.plateRects().any { android.graphics.RectF.intersects(it.second, br) }) {
-                try { wm.removeView(b); wm.addView(b, bp) } catch (_: Exception) {}
-            }
-        }
-    }
-
-    private fun removeWordTouch() {
-        closeWordChips()
-        for (v in touchViews) try { wm.removeView(v) } catch (_: Exception) {}
-        touchViews.clear()
-    }
-
-    /** Слово оригинала под пальцем (координаты экрана) в облаке index. */
-    private fun wordAt(bubble: Bubble, x: Float, y: Float, region: Rect): Word? {
-        val ix = x - region.left
-        val iy = y - region.top
-        val words = bubble.lines.flatMap { wordsOf(it) }.filter { Vocabulary.clean(it.text).isNotEmpty() }
-        if (words.isEmpty()) return null
-        // точное попадание, иначе — ближайшее слово облака (палец толще слова)
-        words.firstOrNull { w -> ix >= w.box.x - 4 && ix <= w.box.x2 + 4 && iy >= w.box.y - 4 && iy <= w.box.y2 + 4 }?.let { return it }
-        return words.minByOrNull { w ->
-            val dx = maxOf(w.box.x - ix, 0f, ix - w.box.x2)
-            val dy = maxOf(w.box.y - iy, 0f, iy - w.box.y2)
-            dx * dx + dy * dy
-        }
-    }
-
-    private fun pickWord(index: Int, x: Float, y: Float, region: Rect) {
-        val tv = translationView ?: return
-        val bubble = tv.shownBubbles.getOrNull(index) ?: return
-        val word = wordAt(bubble, x, y, region) ?: return
-        main.removeCallbacks(dismissChips)
-        picked = Triple(index, bubble, word)
-        pickedRegion = Rect(region)
-        tv.peek(index, android.graphics.RectF(word.box.x, word.box.y, word.box.x2, word.box.y2))
-        showWordChips(region, word)
-    }
-
-    private fun showWordChips(region: Rect, word: Word) {
-        chips?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        val v = WordChipsView(this, onCopy = { copyWord() }, onAdd = { addWord() },
-            // касание мимо кнопок: чуть позже закрыть — если коснулись другого слова, оно откроется снова
-            onOutside = { main.postDelayed(dismissChips, 150) })
-        val p = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
-        v.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-        val screenW = resources.displayMetrics.widthPixels
-        val gap = dpF(6f).toInt()
-        val cx = region.left + word.box.cx
-        p.x = (cx - v.measuredWidth / 2f).toInt().coerceIn(gap, (screenW - v.measuredWidth - gap).coerceAtLeast(gap))
-        val above = (region.top + word.box.y - v.measuredHeight - gap).toInt()
-        p.y = if (above > gap) above else (region.top + word.box.y2 + gap).toInt()
-        try {
-            wm.addView(v, p)
-            chips = v
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun closeWordChips() {
-        main.removeCallbacks(dismissChips)
-        chips?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        chips = null
-        picked = null
-        translationView?.unpeek()
-    }
-
-    private fun copyWord() {
-        val w = picked?.third ?: return
-        val word = Vocabulary.clean(w.text)
-        copyToClipboard(this, word, trf("Скопировано: %s", word))
-        chips?.say(trf("Скопировано: %s", word))
-        main.postDelayed(dismissChips, 1200)
-    }
-
-    private fun addWord() {
-        val (_, bubble, w) = picked ?: return
-        val lang = bubble.lang.ifBlank { settings.sourceLang }
-        val word = Vocabulary.baseForm(w.text, lang)
-        val old = Vocabulary.find(Vocabulary.load(this), word, lang)
-        if (old != null && old.translation.isNotBlank()) {
-            chips?.say(trf("Уже в словарике: %s — %s", old.word, old.translation))
-            main.postDelayed(dismissChips, 2500)
-            return
-        }
-        chips?.say(trf("Перевожу «%s»…", word))
-        val shown = chips
-        val title = TitleStore.load(this, settings.activeTitle)?.name ?: ""
-        val entry = Vocabulary.Entry(word, lang = lang, tgt = settings.targetLang, context = bubble.text,
-            contextTr = bubble.translation, title = title)
-        runWorker {
-            val failed = try {
-                entry.translation = Vocabulary.translateWord(this, settings, word, lang, entry.context, entry.contextTr).first
-                ""
-            } catch (e: Exception) {
-                e.message.orEmpty()
-            }
-            val (saved, _) = try { Vocabulary.add(this, entry) } catch (_: Exception) { entry to false }
-            main.post {
-                if (running && chips === shown && shown != null) {
-                    shown.say(if (failed.isEmpty()) trf("%s — %s · в словарике", saved.word, saved.translation.ifBlank { "?" })
-                    else trf("%s — в словарике, перевод не получен", saved.word))
-                    main.postDelayed(dismissChips, 2500)
-                }
-            }
-        }
     }
 
     // ---------------------------------------------------------------- действия
     private fun onButtonTap() {
         if (menu != null) { closeMenu(); return }
         if (settings.translateMode == "live") {
-            if (settings.region == null) startSelection() else setLive(!liveOn)
+            if (settings.region == null) startSelection() else live.setEnabled(!live.isOn)
             return
         }
         if (busy) return
@@ -500,17 +360,17 @@ class OverlayService : Service() {
         if (selectView != null || busy) return
         clearTranslation()
         updateButton()
-        val wasLive = liveOn
-        if (wasLive) setLive(false)
+        val wasLive = live.isOn
+        if (wasLive) live.setEnabled(false)
         val v = RegionSelectView(this, settings.fullWidthSelect,
             onSelected = { r ->
                 closeSelection()
                 settings.region = r
                 // даём экрану перерисоваться без затемнения
-                if (settings.translateMode == "live") main.postDelayed({ setLive(true) }, 150)
+                if (settings.translateMode == "live") main.postDelayed({ live.setEnabled(true) }, 150)
                 else main.postDelayed({ translate() }, 150)
             },
-            onCancel = { closeSelection(); if (wasLive) setLive(true) },
+            onCancel = { closeSelection(); if (wasLive) live.setEnabled(true) },
         )
         val p = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, 0)
         wm.addView(v, p)
@@ -527,7 +387,7 @@ class OverlayService : Service() {
     // ---------------------------------------------------------------- меню кнопки
     private fun openMenu() {
         if (menu != null || selectView != null) return
-        val live = settings.translateMode == "live"
+        val isLive = settings.translateMode == "live"
         val items = ArrayList<Pair<String, () -> Unit>>()
         if (settings.region != null) items.add(tr("Повторить перевод") to { translate(fromLive = false, force = true) })
         items.add(tr("Выделить новую зону") to { startSelection() })
@@ -538,7 +398,7 @@ class OverlayService : Service() {
             copyToClipboard(this, copy, trf("Перевод скопирован: облаков %s", shownResult?.translations()?.size ?: 0))
         })
         items.add(tr("Словарик") to { openVocabulary() })
-        items.add((if (live) tr("Режим: Live → Скриншот") else tr("Режим: Скриншот → Live")) to { switchMode() })
+        items.add((if (isLive) tr("Режим: Live → Скриншот") else tr("Режим: Скриншот → Live")) to { switchMode() })
         if (settings.devMode && settings.region != null) items.add(tr("Сравнить: по очереди и параллельно") to { compareModes() })
         items.add(tr("Остановить переводчик") to { stopEverything() })
 
@@ -584,75 +444,24 @@ class OverlayService : Service() {
     private fun switchMode() {
         if (settings.translateMode == "live") {
             settings.translateMode = "shot"
-            setLive(false)
+            live.setEnabled(false)
             toast(tr("Режим «Скриншот»: перевод по нажатию на кнопку"))
         } else {
             settings.translateMode = "live"
             toast(tr("Режим Live: перевод появляется сам, когда страница перестаёт двигаться. Нажатие — пауза"))
-            if (settings.region == null) startSelection() else setLive(true)
+            if (settings.region == null) startSelection() else live.setEnabled(true)
         }
         updateButton()
     }
 
-    // ---------------------------------------------------------------- режим Live
-    private fun setLive(on: Boolean) {
-        liveOn = on
-        main.removeCallbacks(liveTick)
-        prevThumb = null
-        baseThumb = null
-        liveShown = false
-        if (on) main.postDelayed(liveTick, 300)
-        updateButton()
-    }
-
-    private fun diff(a: IntArray, b: IntArray): Float {
-        if (a.size != b.size) return 255f
-        var sum = 0L
-        for (i in a.indices) sum += kotlin.math.abs(a[i] - b[i])
-        return sum.toFloat() / a.size
-    }
-
-    /**
-     * Шаг Live: пока страница двигается — перевода нет; как только два кадра подряд совпали —
-     * переводим. Перевод держится, пока картинка не изменится (пользователь листает дальше).
-     */
-    private fun liveStep() {
-        if (!liveOn || busy || selectView != null || menu != null) return
-        val region = settings.region ?: return
-        // уменьшенная копия зоны читается прямо из кадра — без картинки всего экрана
-        val cur = capturer?.sampleGray(region, 48) ?: return
-        if (liveShown) {
-            val base = baseThumb
-            if (base == null) {
-                baseThumb = cur
-            } else if (diff(base, cur) > 6f) {
-                // страница сдвинулась — убираем старый перевод и ждём остановки
-                clearTranslation()
-                liveShown = false
-                baseThumb = null
-                prevThumb = cur
-                updateButton()
-            }
-            return
-        }
-        val prev = prevThumb
-        prevThumb = cur
-        if (prev != null && diff(prev, cur) < 2.5f) {
-            translate(fromLive = true)
-        }
-    }
-
+    // ---------------------------------------------------------------- перевод
     private fun translate(fromLive: Boolean = false, force: Boolean = false) {
         val region = settings.region ?: return startSelection()
         val cap = capturer ?: return
         if (busy) return
         val gen = configGen
         busy = true
-        if (force && liveOn) {
-            liveShown = false
-            prevThumb = null
-            baseThumb = null
-        }
+        if (force && live.isOn) live.resetFrameState()
         updateButton()
 
         // Прячем свои окна, чтобы они не попали в снимок, и ждём новый кадр
@@ -712,7 +521,7 @@ class OverlayService : Service() {
         val boxes = if (dev && settings.debugBoxes) res.debug?.passes.orEmpty() else emptyList()
         translationView?.show(res.bubbles, region, settings.maxFontSp, boxes)
         shownResult = res
-        addWordTouch(region)
+        words.addWordTouch(region)
         if (dev) {
             val title = TitleStore.load(this, settings.activeTitle)?.name ?: ""
             Thread { History.add(this, res, settings, title) }.start()       // файл — не в главном потоке
@@ -724,16 +533,12 @@ class OverlayService : Service() {
         } else {
             closeDebugPanel()
         }
-        if (liveOn) {
-            // запоминаем кадр уже с переводом: дальше следим, не сдвинулась ли страница
-            liveShown = true
-            baseThumb = null
-        }
+        live.onResultShown()
         updateButton()
         // техническая строка — только в режиме разработчика (там есть своя панель)
         val diag = ""
         when {
-            res.blankFrame -> { if (fromLive) setLive(false); toast(res.error) }
+            res.blankFrame -> { if (fromLive) live.setEnabled(false); toast(res.error) }
             res.error.isNotEmpty() -> toast(res.error)
             // автоопределение переключило язык — говорим об этом один раз, в момент смены
             res.detectedLang.isNotEmpty() ->
@@ -780,8 +585,6 @@ class OverlayService : Service() {
         }
         panel.set(text)
     }
-
-    private var debugWrap: View? = null
 
     private fun closeDebugPanel() {
         debugWrap?.let { try { wm.removeView(it) } catch (_: Exception) {} }
