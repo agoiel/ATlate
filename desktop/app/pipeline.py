@@ -9,12 +9,13 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import re
 import threading
 import time
 from collections import OrderedDict, deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 import numpy as np
 from PIL import Image
@@ -72,7 +73,7 @@ class Pipeline:
         self.glossary: Glossary | None = None
         self._glossary_name = None
         self.cache: OrderedDict[str, str] = OrderedDict()
-        self._vision_cache: OrderedDict[tuple[int, str], list] = OrderedDict()
+        self._vision_cache: OrderedDict[tuple[int, str, bytes], tuple[list, np.ndarray, list]] = OrderedDict()
         self.history: deque[tuple[str, str]] = deque(maxlen=titles.MAX_HISTORY)
         self._title_id: str | None = None
         self._title_mtime: float = 0.0
@@ -87,18 +88,34 @@ class Pipeline:
         self._auto_note = ""
 
     # ------------------------------------------------------------ сессия и тайтлы
-    def close(self) -> None:
-        """Освободить пул потоков OCR и HTTP-сессии переводчиков."""
-        if self._pool is not None:
-            self._pool.shutdown(wait=False, cancel_futures=True)
-            self._pool = None
-        if self._ocr is not None and hasattr(self._ocr, "unload"):
-            self._ocr.unload()
+    def _close_translators(self) -> None:
         for tr_obj in (self._translator, *self._fallbacks.values()):
             if tr_obj is not None and hasattr(tr_obj, "close"):
-                tr_obj.close()
+                try:
+                    tr_obj.close()
+                except Exception:  # noqa: BLE001
+                    pass
         self._translator = None
+        self._translator_key = ""
         self._fallbacks.clear()
+
+    def _close_ocr(self) -> None:
+        # Сначала ждём завершения активных потоков OCR, и только потом выгружаем движок (защита от гонки в C++/ONNX)
+        if self._pool is not None:
+            self._pool.shutdown(wait=True, cancel_futures=True)
+            self._pool = None
+        if self._ocr is not None and hasattr(self._ocr, "unload"):
+            try:
+                self._ocr.unload()
+            except Exception:  # noqa: BLE001
+                pass
+        self._ocr = None
+        self._ocr_name = ""
+
+    def close(self) -> None:
+        """Освободить пул потоков OCR и HTTP-сессии переводчиков."""
+        self._close_ocr()
+        self._close_translators()
 
     def reset_session(self) -> None:
         """Забыть контекст в памяти; контекст тайтла перечитается с диска."""
@@ -159,12 +176,11 @@ class Pipeline:
 
     def reload(self) -> None:
         """Перечитать настройки (после окна настроек)."""
-        self._translator = None
-        self._fallbacks.clear()
+        self._close_translators()
         self._glossary_name = None
         self._vision_cache.clear()
         if self.cfg["ocr_engine"] != self._ocr_name:
-            self._ocr = None
+            self._close_ocr()
 
     # ------------------------------------------------------------ ленивые объекты
     @property
@@ -178,6 +194,11 @@ class Pipeline:
     def translator(self) -> Translator:
         key = self.cfg["translator"]
         if self._translator is None or self._translator_key != key:
+            if self._translator is not None and hasattr(self._translator, "close"):
+                try:
+                    self._translator.close()
+                except Exception:  # noqa: BLE001
+                    pass
             self._translator = create_translator(key, self.cfg)
             self._translator_key = key
         return self._translator
@@ -368,14 +389,24 @@ class Pipeline:
         if threads > 1:
             if self._pool is None:
                 self._pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="ocr")
-            futures = [self._pool.submit(one, k) for k in keys[:threads]]
-            # не больше threads проходов одновременно: остальные — по мере освобождения
             passes: list[PassInfo | None] = [None] * len(keys)
-            pending = list(range(threads, len(keys)))
-            for i in range(len(keys)):
-                passes[i] = futures[i].result()
-                if pending:
-                    futures.append(self._pool.submit(one, keys[pending.pop(0)]))
+            # Запускаем следующий проход сразу, как освободится любой поток (FIRST_COMPLETED),
+            # сохраняя при этом исходный порядок passes для детерминированного enhance.merge.
+            active = {self._pool.submit(one, keys[i]): i for i in range(threads)}
+            next_idx = threads
+            try:
+                while active:
+                    done, _ = wait(active, return_when=FIRST_COMPLETED)
+                    for fut in done:
+                        idx = active.pop(fut)
+                        passes[idx] = fut.result()
+                        if next_idx < len(keys):
+                            active[self._pool.submit(one, keys[next_idx])] = next_idx
+                            next_idx += 1
+            except BaseException:
+                for fut in active:
+                    fut.cancel()
+                raise
         else:
             passes = [one(k) for k in keys]
         stats: dict = {}
@@ -395,27 +426,30 @@ class Pipeline:
             return vision.VISION_OFF
         return mode if self.translator.uses_llm else vision.VISION_OFF
 
-    def _vision_cache_get(self, frame_hash: int, scope: str) -> list | None:
-        best_key: tuple[int, str] | None = None
-        best_dist = vision.DHASH_MAX_DIST + 1
+    def _vision_cache_get(self, frame_hash: int, scope: str,
+                          image: Image.Image, new_thumb: np.ndarray) -> list | None:
+        cands: list[tuple[int, tuple[int, str, bytes]]] = []
         for k in self._vision_cache:
-            h, sc = k
+            h, sc, _ = k
             if sc != scope:
                 continue
             d = vision.hamming(h, frame_hash)
-            if d <= vision.DHASH_MAX_DIST and d < best_dist:
-                best_dist = d
-                best_key = k
-                if d == 0:
-                    break
-        if best_key is None:
-            return None
-        self._vision_cache.move_to_end(best_key)
-        return copy.deepcopy(self._vision_cache[best_key])
+            if d <= vision.DHASH_MAX_DIST:
+                cands.append((d, k))
+        cands.sort(key=lambda pair: pair[0])
+        for _d, k in cands:
+            bubbles, old_thumb, old_patches = self._vision_cache[k]
+            if vision.frames_match(old_thumb, new_thumb, old_patches, image, [b.box for b in bubbles]):
+                self._vision_cache.move_to_end(k)
+                return copy.deepcopy(bubbles)
+        return None
 
-    def _vision_cache_put(self, frame_hash: int, scope: str, bubbles: list) -> None:
-        key = (frame_hash, scope)
-        self._vision_cache[key] = copy.deepcopy(bubbles)
+    def _vision_cache_put(self, frame_hash: int, scope: str, bubbles: list,
+                          image: Image.Image, thumb: np.ndarray) -> None:
+        digest = hashlib.blake2b(thumb.tobytes(), digest_size=8).digest()
+        key = (frame_hash, scope, digest)
+        patches = vision.bubble_patches(image, [b.box for b in bubbles])
+        self._vision_cache[key] = (copy.deepcopy(bubbles), thumb.copy(), patches)
         self._vision_cache.move_to_end(key)
         while len(self._vision_cache) > 20:
             self._vision_cache.popitem(last=False)
@@ -431,9 +465,13 @@ class Pipeline:
             glossary = None
         skip_sfx = bool(cfg.get("skip_free_text", False)) and not screen
         frame_hash = vision.dhash(image)
-        scope = (f"{src_code}>{cfg['target_lang']}|{cfg['translator']}|"
-                 f"{self._glossary_name or ''}|{int(screen)}|{int(skip_sfx)}|{image.width}x{image.height}")
-        cached = self._vision_cache_get(frame_hash, scope)
+        thumb = vision.frame_thumb(image)
+        model_tag = self._model_tag()
+        gloss_tag = (f"{self._glossary_name or ''}:{self._entries_hash(glossary.entries)}"
+                     if glossary is not None else "")
+        scope = (f"{src_code}>{cfg['target_lang']}|{cfg['translator']}@{model_tag}|"
+                 f"{gloss_tag}|{int(screen)}|{int(skip_sfx)}|{image.width}x{image.height}")
+        cached = self._vision_cache_get(frame_hash, scope, image, thumb)
         if cached is not None and not force:
             result.bubbles = cached
             result.line_count = len(result.bubbles)
@@ -463,10 +501,11 @@ class Pipeline:
 
         self.glossary_added, self.last_detected, self.fallback_note = 0, "", ""
         all_bubbles = []
+        all_meta: list[tuple[int, float]] = []
         all_terms: list[dict] = []
         truncated = False
         try:
-            for y_off, tile in tiles:
+            for tile_idx, (y_off, tile) in enumerate(tiles):
                 jpeg = vision.prepare_full_image(tile, max_side=max_side)
                 hist = [p for p in self.history if p[0] not in skip_srcs] if skip_srcs else list(self.history)
                 req = TranslateRequest(
@@ -486,7 +525,9 @@ class Pipeline:
                     req.vision_items, tile.width, tile.height, y_offset=y_off,
                     arr=arr, skip_sfx=skip_sfx, default_lang=src_code, screen=screen,
                 )
-                all_bubbles.extend(tile_bubbles)
+                for b in tile_bubbles:
+                    all_bubbles.append(b)
+                    all_meta.append((tile_idx, vision.tile_seam_margin(b.box, y_off, y_off + tile.height, image.height)))
         except TranslateError as e:
             result.error = str(e)
 
@@ -494,12 +535,20 @@ class Pipeline:
         if truncated and not result.error:
             result.error = tr("Ответ ИИ оборвался — показана только часть облаков. Попробуйте ещё раз.")
 
-        result.bubbles = vision.dedupe_bubbles(all_bubbles)
+        result.bubbles = vision.dedupe_bubbles(all_bubbles, tile_meta=all_meta)
         result.line_count = len(result.bubbles)
-        if not result.error and not truncated:
-            self._vision_cache_put(frame_hash, scope, result.bubbles)
         if collect and all_terms:
             self._grow_glossary(glossary, all_terms, [b.text for b in result.bubbles], cfg["target_lang"])
+        if not result.error and not truncated:
+            # Пересчитываем gloss_tag после возможного авто-пополнения глоссария, чтобы следующий кадр попал в кэш
+            post_gloss = self._load_glossary()
+            if post_gloss is not None and not post_gloss.fits(cfg["target_lang"]):
+                post_gloss = None
+            post_gloss_tag = (f"{self._glossary_name or ''}:{self._entries_hash(post_gloss.entries)}"
+                              if post_gloss is not None else "")
+            post_scope = (f"{src_code}>{cfg['target_lang']}|{cfg['translator']}@{model_tag}|"
+                          f"{post_gloss_tag}|{int(screen)}|{int(skip_sfx)}|{image.width}x{image.height}")
+            self._vision_cache_put(frame_hash, post_scope, result.bubbles, image, thumb)
         for b in result.bubbles:
             if b.translation:
                 self._remember(b.text, b.translation)
@@ -600,7 +649,7 @@ class Pipeline:
         for b in result.bubbles:
             if not b.translatable:
                 continue
-            hit = None if force else self.cache.get(self._cache_key(b.text))
+            hit = None if force else self.cache.get(self._cache_key(b.text, screen=screen))
             if hit is not None:
                 b.translation = hit
                 result.cache_hits += 1
@@ -688,10 +737,43 @@ class Pipeline:
             out.append(tr("Результат различается: {0} и {1} строк, расхождений {2}", len(a), len(b), diff))
         return "\n".join(x for x in out if x)
 
-    def _cache_key(self, text: str) -> str:
+    def _model_tag(self) -> str:
+        """Имя модели для LLM-переводчиков (для инвалидации кэша при смене модели)."""
+        key = self.cfg.get("translator") or ""
+        if key not in ("gemini", "openai", "claude"):
+            return ""
+        return str(self.cfg.translator_settings(key).get("model") or "").strip()
+
+    @staticmethod
+    def _entries_hash(entries) -> str:
+        if not entries:
+            return ""
+        items = sorted({f"{e.source.strip().lower()}={e.target.strip()}" for e in entries})
+        return hashlib.sha256("\n".join(items).encode("utf-8")).hexdigest()[:8]
+
+    def _glossary_sig(self, text: str, glossary: Glossary | None) -> str:
+        """Короткий стабильный хэш только тех записей глоссария, которые сработали на этой реплике.
+
+        Правка имени персонажа инвалидирует только реплики с этим персонажем; авто-пополнение
+        глоссария новыми словами с других страниц не сбрасывает кэш.
+        """
+        if glossary is None:
+            return ""
+        return self._entries_hash(glossary.find([text]))
+
+    def _cache_key(self, text: str, glossary: Glossary | None = None, screen: bool | None = None) -> str:
         c = self.cfg
         src = languages.detect(text, c['source_lang'])
-        return f"{src}>{c['target_lang']}|{c['translator']}|{_norm(text)}"
+        tor = c['translator']
+        model = self._model_tag()
+        tor_tag = f"{tor}@{model}" if model else tor
+        is_screen = (c.get("content_mode") == "screen") if screen is None else bool(screen)
+        if glossary is None:
+            g = self._load_glossary()
+            glossary = g if (g is not None and g.fits(c["target_lang"])) else None
+        gsig = self._glossary_sig(text, glossary)
+        extra = ("|s" if is_screen else "") + (f"|g:{gsig}" if gsig else "")
+        return f"{src}>{c['target_lang']}|{tor_tag}{extra}|{_norm(text)}"
 
     def _remember(self, src: str, tr_text: str) -> None:
         """Добавить реплику в историю без дубликатов по оригиналу."""
@@ -752,7 +834,7 @@ class Pipeline:
                 # перевод запасного переводчика в кэш не идёт: когда выбранный снова заработает,
                 # эти реплики переведёт он
                 if not fallback:
-                    self.cache[self._cache_key(b.text)] = t
+                    self.cache[self._cache_key(b.text, screen=req.screen)] = t
                 self._remember(b.text, t)
         while len(self.cache) > 3000:
             self.cache.popitem(last=False)

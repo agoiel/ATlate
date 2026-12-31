@@ -614,6 +614,204 @@ def test_audit_pass2_fixes_and_security() -> None:
               f"kept={saved_after_other_edit['translators']['gemini']['api_key']!r}")
 
 
+def test_vision_and_pipeline_hardening() -> None:
+    import time
+    from PIL import ImageDraw
+
+    from app.glossary import Glossary, GlossaryEntry
+
+    tmp = Path(tempfile.mkdtemp())
+
+    # 1. _sample_bg: однородные цветные плашки (красная/синяя/жёлтая) НЕ считаются free; пёстрый фон — free
+    red = np.full((120, 200, 3), (220, 30, 30), dtype=np.uint8)
+    blue = np.full((120, 200, 3), (30, 80, 220), dtype=np.uint8)
+    yellow = np.full((120, 200, 3), (250, 240, 120), dtype=np.uint8)
+    noisy = np.zeros((120, 200, 3), dtype=np.uint8)
+    noisy[::2, ::2] = 240
+    noisy[1::2, 1::2] = 20
+    box = Box(20, 20, 160, 80)
+    k_red, rgb_red = vision._sample_bg(red, box, False)
+    k_blue, _ = vision._sample_bg(blue, box, False)
+    k_yel, _ = vision._sample_bg(yellow, box, False)
+    k_noisy, _ = vision._sample_bg(noisy, box, False)
+    check("_sample_bg: однородные цветные облака не помечаются как free, пёстрый фон — free",
+          k_red == "box" and rgb_red == (220, 30, 30) and k_blue == "box"
+          and k_yel == "bubble" and k_noisy == "free",
+          f"red={k_red} blue={k_blue} yel={k_yel} noisy={k_noisy}")
+
+    # 2. Full Vision dHash-кэш: одинаковый фон/рамка, но разный текст внутри облака — ПРОМАХ кэша!
+    # Облако [160..240, 230..290] целиком лежит в 3-й строке 9×8 dHash; две симметричные полосы
+    # текста дают одинаковый dHash (dist <= 1), но локальные патчи облаков ловят подмену текста.
+    def make_dialogue_frame(pattern: str) -> Image.Image:
+        gx = np.linspace(30, 230, 400, dtype=np.uint8)
+        bg = np.tile(gx, (600, 1))
+        im = Image.fromarray(np.stack([bg, bg, bg], axis=-1), "RGB")
+        dr = ImageDraw.Draw(im)
+        dr.rectangle([160, 230, 240, 290], fill=(255, 255, 255), outline=(20, 20, 20), width=3)
+        if pattern == "A":
+            dr.rectangle([172, 240, 228, 254], fill=(10, 10, 10))
+        else:
+            dr.rectangle([172, 271, 228, 285], fill=(10, 10, 10))
+        return im
+
+    f_a = make_dialogue_frame("A")
+    f_b = make_dialogue_frame("B")
+    dist_ab = vision.hamming(vision.dhash(f_a), vision.dhash(f_b))
+
+    cfg_v = Config(tmp / "cfg_v.json")
+    cfg_v.update(source_lang="en", target_lang="ru", translator="gemini", vision_mode="full")
+    cfg_v["translators"]["gemini"]["api_key"] = "test-key"
+    v_calls = [0]
+
+    class DialogueVisionLLM:
+        uses_llm = True
+        title = "DialogueVision"
+
+        def translate(self, req: TranslateRequest) -> list[str]:
+            v_calls[0] += 1
+            # box=[383, 400, 483, 600] -> [160, 230, 240, 290] на 400×600
+            req.vision_items = [{"box": [383, 400, 483, 600], "orig": f"Line {v_calls[0]}",
+                                 "tr": f"Реплика #{v_calls[0]}", "sfx": False}]
+            return [f"Реплика #{v_calls[0]}"]
+
+    pipe_v = Pipeline(cfg_v)
+    pipe_v._translator = DialogueVisionLLM()
+    pipe_v._translator_key = "gemini"
+    ra1 = pipe_v.process(f_a, translate=True)
+    ra2 = pipe_v.process(f_a, translate=True)
+    rb1 = pipe_v.process(f_b, translate=True)
+    ra3 = pipe_v.process(f_a, translate=True)
+    check("Full Vision кэш: тот же кадр попадает в кэш, а сменившийся текст в облаке (даже при близком dHash) — промах",
+          dist_ab <= vision.DHASH_MAX_DIST and v_calls[0] == 2
+          and ra1.cache_hits == 0 and ra2.cache_hits == 1 and rb1.cache_hits == 0 and ra3.cache_hits == 1
+          and ra2.bubbles[0].translation == "Реплика #1"
+          and rb1.bubbles[0].translation == "Реплика #2"
+          and ra3.bubbles[0].translation == "Реплика #1",
+          f"dist={dist_ab} calls={v_calls[0]} hits={(ra1.cache_hits, ra2.cache_hits, rb1.cache_hits, ra3.cache_hits)}")
+    pipe_v.close()
+
+    # 3. dedupe_bubbles: вдали от стыка тайла важнее обрезанного у края; внутри одного тайла разные блоки не склеиваются
+    cut_b = Bubble(box=Box(100, 1550, 200, 48), lines=[], text="Обрезанный кусок с мусором", translation="Длинный мусорный перевод")
+    clean_b = Bubble(box=Box(102, 1552, 198, 48), lines=[], text="Целый", translation="Целый перевод")
+    ded = vision.dedupe_bubbles([cut_b, clean_b], tile_meta=[(0, 2.0), (1, 110.0)])
+    same_a = Bubble(box=Box(10, 10, 100, 60), lines=[], text="Первый", translation="First")
+    same_b = Bubble(box=Box(35, 10, 100, 60), lines=[], text="Второй совсем другой", translation="Second unrelated")
+    kept_same = vision.dedupe_bubbles([same_a, same_b], tile_meta=[(0, float("inf")), (0, float("inf"))])
+    check("dedupe_bubbles: целый блок вдали от стыка побеждает обрезанный, а разные блоки в одном тайле сохраняются",
+          len(ded) == 1 and ded[0].translation == "Целый перевод" and len(kept_same) == 2,
+          f"ded={[b.translation for b in ded]} same={len(kept_same)}")
+
+    # 4. Умный _cache_key: реагирует на смену модели LLM, режима screen и правку совпавшего термина глоссария
+    cfg_k = Config(tmp / "cfg_k.json")
+    cfg_k.update(source_lang="ko", target_lang="ru", translator="gemini", content_mode="manhwa")
+    cfg_k["translators"]["gemini"]["model"] = "gemini-a"
+    pipe_k = Pipeline(cfg_k)
+    g1 = Glossary(tmp / "g1.json", "G", entries=[
+        GlossaryEntry("강진우", "Кан Чину"),
+        GlossaryEntry("길드", "Гильдия"),
+    ])
+    g1_other = Glossary(tmp / "g1b.json", "G", entries=[
+        GlossaryEntry("강진우", "Кан Чину"),
+        GlossaryEntry("길드", "Гильдия"),
+        GlossaryEntry("마왕", "Владыка демонов"),
+    ])
+    g2 = Glossary(tmp / "g2.json", "G", entries=[
+        GlossaryEntry("강진우", "Кан Джину"),
+        GlossaryEntry("길드", "Гильдия"),
+    ])
+    k_base = pipe_k._cache_key("강진우가 왔다", glossary=g1, screen=False)
+    k_other_term = pipe_k._cache_key("강진우가 왔다", glossary=g1_other, screen=False)
+    k_edited_term = pipe_k._cache_key("강진우가 왔다", glossary=g2, screen=False)
+    k_screen = pipe_k._cache_key("강진우가 왔다", glossary=g1, screen=True)
+    cfg_k["translators"]["gemini"]["model"] = "gemini-b"
+    k_model = pipe_k._cache_key("강진우가 왔다", glossary=g1, screen=False)
+    check("_cache_key: меняется при правке совпавшего термина, модели и screen, но не при чужом термине",
+          k_base == k_other_term and k_base != k_edited_term and k_base != k_screen and k_base != k_model,
+          f"base={k_base!r} edit={k_edited_term!r} screen={k_screen!r} model={k_model!r}")
+    pipe_k.close()
+
+    # 5. Жизненный цикл Pipeline: close() ждёт активный OCR до unload(), reload() закрывает старый переводчик
+    events: list[str] = []
+
+    class TrackedOcr:
+        supports_parallel = True
+
+        def recognize(self, image, lang):
+            return []
+
+        def unload(self):
+            events.append("ocr.unload")
+
+    class TrackedTr:
+        uses_llm = False
+        title = "Tracked"
+
+        def close(self):
+            events.append("tr.close")
+
+    cfg_l = Config(tmp / "cfg_l.json")
+    pipe_l = Pipeline(cfg_l)
+    pipe_l._ocr = TrackedOcr()
+    pipe_l._ocr_name = cfg_l["ocr_engine"]
+    pipe_l._translator = TrackedTr()
+    pipe_l._translator_key = cfg_l["translator"]
+    pipe_l.reload()
+    tr_closed_on_reload = events == ["tr.close"]
+
+    from concurrent.futures import ThreadPoolExecutor
+    events.clear()
+    pipe_l._pool = ThreadPoolExecutor(max_workers=1)
+    pipe_l._ocr = TrackedOcr()
+    pipe_l._pool.submit(lambda: (time.sleep(0.08), events.append("worker.done")))
+    pipe_l.close()
+    check("Pipeline lifecycle: reload() закрывает переводчик, а close() ждёт рабочий поток OCR до unload()",
+          tr_closed_on_reload and events == ["worker.done", "ocr.unload"],
+          f"reload_ok={tr_closed_on_reload} close_events={events}")
+
+    # 6. Параллельный OCR (FIRST_COMPLETED): быстрый поток запускает 3-й проход, не дожидаясь медленного 1-го
+    import threading
+    import app.pipeline as pipeline_mod
+
+    order_events: list[str] = []
+    pass_idx = [0]
+    pass_lock = threading.Lock()
+
+    class StaggeredOcr:
+        supports_parallel = True
+
+        def recognize(self, image, lang):
+            with pass_lock:
+                my = pass_idx[0]
+                pass_idx[0] += 1
+            if my == 0:
+                time.sleep(0.22)
+                order_events.append("finish:0")
+            else:
+                order_events.append(f"start:{my}")
+                time.sleep(0.02)
+                order_events.append(f"finish:{my}")
+            return [TextLine(Box(10, 10 + my * 30, 80, 20), f"P{my}")]
+
+    cfg_p = Config(tmp / "cfg_p.json")
+    pipe_p = Pipeline(cfg_p)
+    pipe_p._ocr = StaggeredOcr()
+    pipe_p._ocr_name = cfg_p["ocr_engine"]
+    orig_par = pipeline_mod.parallelism
+    pipeline_mod.parallelism = lambda variants, live=False: min(variants, 3)
+    try:
+        _lines, passes, _stats, _th = pipe_p.recognize(
+            Image.new("RGB", (200, 200), (250, 250, 250)), "en", "thorough", parallel=True, max_threads=2,
+        )
+    finally:
+        pipeline_mod.parallelism = orig_par
+        pipe_p.close()
+    idx_start2 = order_events.index("start:2") if "start:2" in order_events else 999
+    idx_fin0 = order_events.index("finish:0") if "finish:0" in order_events else -1
+    check("Pipeline.recognize (FIRST_COMPLETED): 3-й проход стартует до окончания медленного 1-го, порядок passes сохранён",
+          _th == 2 and idx_start2 < idx_fin0 and [p.variant for p in passes] == ["orig", "inv", "local"],
+          f"th={_th} events={order_events} variants={[p.variant for p in passes]}")
+
+
 def main() -> int:
     test_image_prep_and_tiling()
     test_parse_and_dedupe()
@@ -623,6 +821,7 @@ def main() -> int:
     test_snap_to_bubble()
     test_salvage_and_openai_and_studio_retranslate()
     test_audit_pass2_fixes_and_security()
+    test_vision_and_pipeline_hardening()
     failed = [r for r in rows if not r[0]]
     print(f"failed: {len(failed)}")
     return 1 if failed else 0

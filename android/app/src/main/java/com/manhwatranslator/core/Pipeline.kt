@@ -2,6 +2,7 @@ package com.manhwatranslator.core
 
 import android.content.Context
 import android.graphics.Bitmap
+import java.security.MessageDigest
 
 /**
  * Конвейер: картинка → строки (OCR) → облака → перевод.
@@ -195,11 +196,12 @@ class Pipeline(private val ctx: Context) {
         if (!translate) return PageResult(bubbles, ocrMs = t1 - t0, lineCount = lines.size, ocrStats = stats, debug = debug(),
             detectedLang = detected)
 
+        val activeGlossary = s.glossary.takeIf { it.isNotBlank() }?.let { GlossaryStore.load(ctx, it) }?.takeIf { it.fits(s.targetLang) }
         var hits = 0
         val todo = ArrayList<Bubble>()
         for (b in bubbles) {
             if (!b.translatable) continue
-            val hit = if (force) null else cache[key(s, b.text)]
+            val hit = if (force) null else cache[key(s, b.text, activeGlossary, screen)]
             if (hit != null) { b.translation = hit; hits++ } else todo.add(b)
         }
 
@@ -282,8 +284,23 @@ class Pipeline(private val ctx: Context) {
         return hi - lo < 10
     }
 
-    private fun key(s: Settings, text: String) =
-        "${Languages.detect(text, Languages.src(s.sourceLang)).code}>${s.targetLang}|${s.translator}|${text.replace(Regex("\\s+"), "").lowercase()}"
+    private fun modelTag(s: Settings): String = when (s.translator) {
+        "gemini" -> s.geminiModel.trim()
+        "openai" -> s.openaiModel.trim()
+        "claude" -> s.claudeModel.trim()
+        else -> ""
+    }
+
+    private fun key(s: Settings, text: String, glossary: Glossary? = null, screen: Boolean = s.contentMode == "screen"): String =
+        cacheKey(
+            srcCode = Languages.detect(text, Languages.src(s.sourceLang)).code,
+            tgtCode = s.targetLang,
+            translator = s.translator,
+            model = modelTag(s),
+            text = text,
+            glossary = glossary,
+            screen = screen,
+        )
 
     /** Добавить реплику в историю без дубликатов по оригиналу. */
     private fun remember(src: String, trText: String) = rememberHistory(history, src, trText)
@@ -304,8 +321,14 @@ class Pipeline(private val ctx: Context) {
         val glossary = glossFile.takeIf { it.isNotBlank() }?.let { GlossaryStore.load(ctx, it) }?.takeIf { it.fits(s.targetLang) }
         val skipSfx = s.skipFreeText && !screen
         val frameHash = Vision.dhash(bitmap)
-        val scope = "${src.code}>${tgt.code}|${s.translator}|$glossFile|$screen|$skipSfx|${bitmap.width}x${bitmap.height}"
-        val cached = visionCache.get(frameHash, scope)
+        val pixelImg = PixelImage.fromBitmap(bitmap)
+        val mTag = modelTag(s)
+        fun scopeFor(g: Glossary?): String {
+            val gSig = g?.let { glossaryHash(it.entries) }.orEmpty()
+            return "${src.code}>${tgt.code}|${s.translator}@$mTag|$glossFile:$gSig|$screen|$skipSfx|${bitmap.width}x${bitmap.height}"
+        }
+        val scope = scopeFor(glossary)
+        val cached = visionCache.get(frameHash, scope, pixelImg)
         if (cached != null && !force) {
             timings.mark("Vision (cache)")
             val elapsed = System.currentTimeMillis() - t0
@@ -320,7 +343,6 @@ class Pipeline(private val ctx: Context) {
         val glossEntries = if (glossary != null && !glossFile.startsWith("universal_")) glossary.entries.take(60) else emptyList()
         val n = s.contextSize
         val maxSide = s.visionMaxSide
-        val pixelImg = PixelImage.fromBitmap(bitmap)
         val ranges = Vision.sliceRanges(bitmap.width, bitmap.height)
 
         var error = ""
@@ -329,9 +351,11 @@ class Pipeline(private val ctx: Context) {
         lastDetected = ""
         fallbackNote = ""
         val allBubbles = ArrayList<Bubble>()
+        val allMeta = ArrayList<Pair<Int, Float>>()
         val allTerms = ArrayList<GlossaryEntry>()
         try {
-            for ((yStart, yEnd) in ranges) {
+            for ((tileIdx, range) in ranges.withIndex()) {
+                val (yStart, yEnd) = range
                 val tile = if (yStart == 0 && yEnd == bitmap.height) bitmap
                 else Bitmap.createBitmap(bitmap, 0, yStart, bitmap.width, yEnd - yStart)
                 val jpeg = try {
@@ -353,7 +377,10 @@ class Pipeline(private val ctx: Context) {
                     req.visionItems, bitmap.width, yEnd - yStart, yOffset = yStart,
                     img = pixelImg, skipSfx = skipSfx, defaultLang = src, screen = screen,
                 )
-                allBubbles.addAll(tileBubbles)
+                for (b in tileBubbles) {
+                    allBubbles.add(b)
+                    allMeta.add(tileIdx to Vision.tileSeamMargin(b.box, yStart, yEnd, bitmap.height))
+                }
             }
         } catch (e: TranslateException) {
             error = e.message ?: tr("Ошибка перевода")
@@ -363,10 +390,8 @@ class Pipeline(private val ctx: Context) {
         if (error.isEmpty() && truncated) {
             error = tr("Ответ ИИ оборвался — показана только часть облаков. Попробуйте ещё раз.")
         }
-        val bubbles = Vision.dedupeBubbles(allBubbles)
-        if (error.isEmpty() && !truncated) {
-            visionCache.put(frameHash, scope, bubbles)
-        }
+        val bubbles = Vision.dedupeBubbles(allBubbles, tileMeta = allMeta)
+        var postGlossary = glossary
         if (collect && allTerms.isNotEmpty()) {
             val fresh = GlossaryStore.load(ctx, glossFile)?.takeIf { it.auto && it.fits(tgt.code) }
             val added = fresh?.addTerms(allTerms, bubbles.map { it.text }).orEmpty()
@@ -375,8 +400,12 @@ class Pipeline(private val ctx: Context) {
                 try {
                     GlossaryStore.save(ctx, glossFile, fresh)
                     glossaryAdded += added.size
+                    postGlossary = fresh
                 } catch (_: Exception) {}
             }
+        }
+        if (error.isEmpty() && !truncated) {
+            visionCache.put(frameHash, scopeFor(postGlossary), bubbles, pixelImg)
         }
         for (b in bubbles) {
             if (b.translation.isNotBlank()) {
@@ -442,6 +471,7 @@ class Pipeline(private val ctx: Context) {
             fallbackNote = tr("Модель не поддерживает картинки — переведено текстом")
         }
         if (req.detected.isNotBlank()) lastDetected = req.detected
+        var postGlossary = glossary
         if (collect && req.terms.isNotEmpty()) {
             // тот же файл, которым переводили, перечитываем: его могли изменить в редакторе,
             // а пополнение — выключить, пока шёл перевод
@@ -452,6 +482,7 @@ class Pipeline(private val ctx: Context) {
                 try {
                     GlossaryStore.save(ctx, glossFile, fresh)
                     glossaryAdded += added.size
+                    postGlossary = fresh
                 } catch (_: Exception) {
                 }
             }
@@ -461,7 +492,7 @@ class Pipeline(private val ctx: Context) {
             b.translation = t
             if (t.isNotBlank()) {
                 // перевод запасного переводчика в кэш не идёт: когда выбранный снова заработает, переведёт он
-                if (!usedFallback) cache[key(s, b.text)] = t
+                if (!usedFallback) cache[key(s, b.text, postGlossary, req.screen)] = t
                 remember(b.text, t)
             }
         }
@@ -506,6 +537,32 @@ class Pipeline(private val ctx: Context) {
     companion object {
         /** Бесплатные переводчики без ключа — в этом порядке пробуются, если выбранный не ответил. */
         val FREE_TRANSLATORS = listOf("google_free", "yandex", "lingva", "duckduckgo")
+
+        /** Короткий стабильный хэш записей глоссария (8 hex-символов SHA-256, совпадает с ПК-версией). */
+        internal fun glossaryHash(entries: List<GlossaryEntry>): String {
+            if (entries.isEmpty()) return ""
+            val items = entries.map { "${it.source.trim().lowercase()}=${it.target.trim()}" }.toSortedSet()
+            val bytes = MessageDigest.getInstance("SHA-256")
+                .digest(items.joinToString("\n").toByteArray(Charsets.UTF_8))
+            return bytes.take(4).joinToString("") { "%02x".format(it) }
+        }
+
+        /** Ключ кэша переводов: учитывает модель LLM, режим «Экран» и совпавшие с репликой термины глоссария. */
+        internal fun cacheKey(
+            srcCode: String,
+            tgtCode: String,
+            translator: String,
+            model: String,
+            text: String,
+            glossary: Glossary? = null,
+            screen: Boolean = false,
+        ): String {
+            val torTag = if (model.isNotBlank()) "$translator@$model" else translator
+            val gSig = glossary?.let { glossaryHash(it.find(listOf(text))) }.orEmpty()
+            val extra = (if (screen) "|s" else "") + (if (gSig.isNotEmpty()) "|g:$gSig" else "")
+            val norm = text.replace(Regex("\\s+"), "").lowercase()
+            return "$srcCode>$tgtCode|$torTag$extra|$norm"
+        }
 
         /** Добавить реплику в историю без дубликатов по оригиналу, соблюдая лимит. */
         internal fun rememberHistory(

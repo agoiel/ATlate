@@ -195,4 +195,84 @@ class VisionTest {
         LlmPrompt.inParts(req, "Test") { raw to true }
         assertTrue(req.visionTruncated)
     }
+
+    @Test
+    fun sampleBgTreatsUniformColoredBubblesAsBoxOrBubbleNotFree() {
+        fun uniform(rgb: Int): PixelImage = PixelImage(120, 80, IntArray(120 * 80) { rgb })
+        val box = Box(10f, 10f, 100f, 60f)
+
+        val (kRed, cRed) = Vision.sampleBg(uniform(0xFFDC1E1E.toInt()), box, sfx = false)
+        assertEquals("box", kRed)
+        assertEquals(0xFFDC1E1E.toInt(), cRed)
+
+        val (kBlue, _) = Vision.sampleBg(uniform(0xFF1E50DC.toInt()), box, sfx = false)
+        assertEquals("box", kBlue)
+
+        val (kYellow, _) = Vision.sampleBg(uniform(0xFFFAF078.toInt()), box, sfx = false)
+        assertEquals("bubble", kYellow)
+
+        // Пёстрый шумный фон остаётся free
+        val noisyPx = IntArray(120 * 80) { idx -> if ((idx + idx / 120) % 2 == 0) 0xFFF0F0F0.toInt() else 0xFF141414.toInt() }
+        val (kNoisy, _) = Vision.sampleBg(PixelImage(120, 80, noisyPx), box, sfx = false)
+        assertEquals("free", kNoisy)
+    }
+
+    @Test
+    fun frameCacheRejectsDifferentTextInSameBubbleEvenWhenDhashMatches() {
+        fun dialoguePage(alt: Boolean): PixelImage {
+            val w = 200
+            val h = 300
+            val px = IntArray(w * h) { 0xFFF0F0F0.toInt() }
+            // Одинаковая белая рамка облака [20..180, 40..120]
+            for (y in 40 until 120) {
+                for (x in 20 until 180) {
+                    val border = y < 43 || y >= 117 || x < 23 || x >= 177
+                    px[y * w + x] = if (border) 0xFF141414.toInt() else 0xFFFFFFFF.toInt()
+                }
+            }
+            // Разные «строки текста» внутри облака
+            if (!alt) {
+                for (y in 60 until 74) for (x in 35 until 95) px[y * w + x] = 0xFF0A0A0A.toInt()
+                for (y in 82 until 96) for (x in 35 until 80) px[y * w + x] = 0xFF0A0A0A.toInt()
+            } else {
+                for (y in 58 until 72) for (x in 105 until 168) px[y * w + x] = 0xFF0A0A0A.toInt()
+                for (y in 84 until 102) for (x in 90 until 165) px[y * w + x] = 0xFF0A0A0A.toInt()
+            }
+            return PixelImage(w, h, px)
+        }
+
+        val imgA = dialoguePage(false)
+        val imgB = dialoguePage(true)
+        val cache = Vision.FrameCache(maxSize = 4)
+        val bA = Bubble(Box(20f, 40f, 160f, 80f), emptyList(), "HELLO").apply { translation = "Привет" }
+        val sameDhash = 0x123456789ABCDEF0L
+        cache.put(sameDhash, "scope", listOf(bA), imgA)
+
+        // Тот же кадр — попадание в кэш
+        val hit = cache.get(sameDhash, "scope", imgA)
+        assertTrue(hit != null && hit[0].translation == "Привет")
+        // Тот же dHash, но другой текст в облаке — промах!
+        assertEquals(null, cache.get(sameDhash, "scope", imgB))
+    }
+
+    @Test
+    fun dedupeBubblesPrefersUncutTileAndPreservesDistinctSameTileBubbles() {
+        val cut = Bubble(Box(100f, 1550f, 200f, 48f), emptyList(), "Обрезанный кусок с мусором").apply {
+            translation = "Длинный обрезанный перевод"
+        }
+        val clean = Bubble(Box(102f, 1552f, 198f, 48f), emptyList(), "Целый").apply {
+            translation = "Целый перевод"
+        }
+        val res = Vision.dedupeBubbles(listOf(cut, clean), tileMeta = listOf(0 to 2f, 1 to 110f))
+        assertEquals(1, res.size)
+        assertEquals("Целый перевод", res[0].translation)
+
+        val same1 = Bubble(Box(10f, 10f, 100f, 60f), emptyList(), "Первый").apply { translation = "First" }
+        val same2 = Bubble(Box(35f, 10f, 100f, 60f), emptyList(), "Второй совсем другой").apply { translation = "Second unrelated" }
+        val kept = Vision.dedupeBubbles(
+            listOf(same1, same2),
+            tileMeta = listOf(0 to Float.POSITIVE_INFINITY, 0 to Float.POSITIVE_INFINITY),
+        )
+        assertEquals(2, kept.size)
+    }
 }
