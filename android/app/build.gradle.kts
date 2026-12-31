@@ -14,8 +14,8 @@ android {
         applicationId = "com.manhwatranslator"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.8.6"
+        versionCode = 21
+        versionName = "0.9.0"
         // только процессоры телефонов: офлайн-переводчик (ML Kit) везёт свой код под каждый процессор,
         // а x86 нужен лишь эмуляторам и почти не встречается в телефонах
         ndk {

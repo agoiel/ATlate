@@ -18,13 +18,18 @@ in any reader app or website, nothing to save or upload.
 
 - **Screen translator** (Windows and Android) — select an area once, then translate with one key or let
   **Live** translate by itself when the page stops scrolling. Text recognition runs on your device.
-  Tilted text gets a tilted translation; captions, boxes and sound effects are handled too.
+  Tilted text gets a tilted translation; captions, boxes and sound effects are handled too. A dedicated
+  **Retry** button (Windows header, MiniPanel, and Android long-press menu) re-runs OCR and translation
+  bypassing the cache, even in Live mode. Optional **ALL-CAPS OCR correction** fixes common uppercase
+  comic font artifacts (`THIg lg` → `THIS IS`) without touching domains or numbers.
 - **Studio** (Windows) — translate a whole chapter: it finds the text on every page, erases it
   (cleaning) and typesets the translation into the bubbles. Everything can be fixed by hand, then exported.
 - **AI Vision mode** (Windows, Studio and Android) — optional visual context for Gemini, Claude and
   OpenAI-compatible models. **Image context** overlays bubble numbers (`[1]`, `[2]`…) on a resized page so the
   AI sees characters, gender and tone and fixes OCR mistakes. **Full Vision** skips OCR altogether and lets
-  the AI detect bubbles and SFX directly, automatically slicing long webtoon strips.
+  the AI detect bubbles and SFX directly, snapping frames to real bubble edges and automatically slicing
+  long webtoon strips. Includes a perceptual frame cache (with per-bubble content verification) and a
+  separate toggle for Vision in Live mode (off by default to save tokens).
 - **Optional manga OCR on ONNX** (Windows) — local models running on the bundled `onnxruntime` without
   PyTorch: `manga-ocr` (~141 MB) for vertical Japanese and furigana, plus `PP-OCRv5` for Korean (~14 MB),
   Chinese (~85 MB) and Latin (~8 MB). Downloaded on demand with SHA-256 verification; other languages
@@ -37,10 +42,13 @@ in any reader app or website, nothing to save or upload.
   shows up with **Copy** and **Add to word list**. The list keeps the word, its translation, your note and the
   phrase it came from; export it to CSV for Anki.
 - **Voice to chat** (Windows) — for online games: hold a key, say a phrase, and its translation is in the
-  clipboard, ready to paste into the game chat. Speech is recognized offline (Whisper).
-- **Translators** — free Google, Yandex, DuckDuckGo and Lingva; DeepL, Microsoft and Papago with a key;
-  AI translators Gemini, Claude and any OpenAI-compatible server (including local models); an offline
-  translator on Android. Glossaries, auto-glossary and per-series context keep names and terms consistent.
+  clipboard, ready to paste into the game chat. Speech is recognized offline using **TinyASR** by Telegram
+  (~39 MB, fast on CPU, recommended, 22 languages) or **Whisper** (fast / accurate).
+- **Translators & security** — free Google, Yandex, DuckDuckGo and Lingva; DeepL, Microsoft and Papago
+  with a key; AI translators Gemini, Claude and any OpenAI-compatible server (including local models); an
+  offline translator on Android. Glossaries, auto-glossary and per-series context keep names and terms
+  consistent. API keys are encrypted locally (Windows DPAPI / Android Keystore) and are never sent over
+  unencrypted external `http://`.
 - **Source languages:** Korean, Japanese, Chinese (simplified and traditional), English, German, Spanish,
   Portuguese, Indonesian, Filipino and any other Latin-script language. **18 target languages.**
   Interface in English and Russian.
@@ -80,10 +88,10 @@ SmartScreen and Play Protect may warn about an unknown app: choose “More info 
 ### Экранный переводчик
 
 - **Перевод поверх облаков** — текст заменяется прямо на странице, не нужно переключаться между окнами.
-- **Умное распознавание облаков** — строки собираются в реплики, соседние облака не склеиваются, звуки и надписи на фоне можно пропускать. На Windows кроме встроенного OCR доступен опциональный спец-OCR для манги на ONNX (`manga-ocr` и `PP-OCRv5`).
+- **Умное распознавание облаков** — строки собираются в реплики, соседние облака не склеиваются, звуки и надписи на фоне можно пропускать. На Windows кроме встроенного OCR доступен опциональный спец-OCR для манги на ONNX (`manga-ocr` и `PP-OCRv5`). В «Тонкой настройке» также есть опция **«Исправлять ошибки КАПС-шрифта»** для латинских комиксов (`THIg lg` → `THIS IS`, без порчи ссылок и чисел).
 - **Текст на сложных фонах** — несколько проходов распознавания находят светлый текст на тёмном фоне, цветные надписи и текст поверх рисунка. Проходы идут одновременно, поэтому тщательные режимы почти не медленнее.
 - **Наклонный текст** — если оригинал стоит под углом, перевод встаёт под тем же углом и на то же место. Работает и для манхвы, и в режиме «Текст на экране»; отключается в настройках.
-- **Скриншот и Live** — перевод по нажатию или автоматически, когда страница остановилась после прокрутки.
+- **Скриншот, Live и повтор без кэша** — перевод по нажатию или автоматически, когда страница остановилась после прокрутки. Если страница распозналась или перевелась неудачно, кнопка **«Повторить»** (в шапке и компактной панели на ПК, либо в меню долгого нажатия на Android) заново снимает область, перераспознаёт и переводит в обход кэша — работает и в обычном режиме, и в Live.
 - **Компактный режим** (Windows) — вместо большого окна остаётся маленькая панель поверх экрана. При наведении она раскрывается: перевод, зона и выход из режима, кнопка под мышью сама вытягивается вбок, и в ней появляются её действия. Сама сворачивается через несколько секунд.
 - **Режим «Текст на экране»** — для обычного текста: игр, сайтов, интерфейсов.
 - **Слова на экране и словарик** — незнакомое слово можно выучить: на ПК задержите на нём мышь, на телефоне — палец. Плашка перевода на время прячется, слово оригинала подсвечивается, над ним появляются «Копировать» и «В словарик». В словарике — слово, перевод (из глоссария тайтла или от переводчика), ваша заметка (например, транскрипция) и фраза, где слово встретилось. Словарик можно править, искать по нему и выгрузить в CSV для карточек Anki. Выключается в настройках.
@@ -108,7 +116,10 @@ SmartScreen and Play Protect may warn about an unknown app: choose “More info 
 - **Своя вкладка** — «Скриншот | Live | Голос» в шапке: на вкладке «Голос» окно показывает только настройки голоса, кнопку «Сказать фразу» и последние фразы — щелчок по переводу снова кладёт его в буфер.
 - **Словарь для чата** — игровые слова, герои, ники: как вы их говорите и как писать в чат. Слова из словаря распознаются увереннее и попадают в перевод так, как записаны («го на мид» → «go mid»), склонения находятся сами. Есть готовый словарь игрового сленга (русский → английский); свой словарь — это обычный глоссарий, его можно завести под каждую игру.
 - **Как рация или одним нажатием** — удерживайте клавишу, пока говорите, или нажмите один раз: запись остановится сама, когда вы замолчите. Внизу экрана видно, что программа слушает и что попало в буфер; короткие звуки подскажут то же в полноэкранной игре.
-- **Без интернета** — речь распознаётся прямо на компьютере (Whisper). Модель скачивается один раз на вкладке «Голос»: быстрая (145 МБ) или точная (484 МБ). В интернет уходит только текст — выбранному переводчику.
+- **Без интернета** — речь распознаётся прямо на компьютере. Доступны два офлайн-движка:
+  - **TinyASR** от команды Telegram (рекомендуется) — компактная модель ~39 МБ (русский, английский и украинский сразу, остальные из 22 языков докачиваются автоматически по 30–37 МБ), работает на CPU в несколько раз быстрее Whisper и не придумывает лишний текст на тишине.
+  - **Whisper** — классический вариант: быстрая (145 МБ) или точная (484 МБ) модель.
+  Модель скачивается один раз на вкладке «Голос»; в интернет уходит только текст — выбранному переводчику.
 - **Свой язык и язык чата** — фраза, сказанная сразу на языке чата, копируется без перевода. Для чата доступны те же языки, что для перевода, а также корейский, японский и китайский. Язык чата и словарь запоминаются у тайтла — можно завести тайтл под каждую игру.
 
 ### Общее
@@ -116,10 +127,11 @@ SmartScreen and Play Protect may warn about an unknown app: choose “More info 
 - **Десять переводчиков на выбор** — бесплатные Google, Яндекс, DuckDuckGo и Lingva, а также DeepL, Microsoft, Papago и ИИ: Gemini, Claude и OpenAI-совместимые.
 - **Визуальный контекст (Vision) для ИИ** (ПК, Студия и Android) — дополнительная настройка для Gemini, Claude и OpenAI-совместимых моделей:
   - *Контекст по картинке* — поверх уменьшенной копии страницы ставятся номера облаков `[1]`, `[2]`… ИИ видит персонажей, их пол и интонацию, сам поправляет ошибки OCR, а плашки ложатся ровно по рамкам. Если OpenAI-совместимая модель не поддерживает картинки, программа сама откатится на текстовый перевод.
-  - *Полный Vision (без OCR)* — ИИ сам находит облака и звуки (SFX) прямо на странице (лучше всего рамки находят Gemini и Qwen-VL), а длинные вебтун-ленты автоматически режутся на сегменты.
+  - *Полный Vision (без OCR)* — ИИ сам находит облака и звуки (SFX) прямо на странице (лучше всего рамки находят Gemini и Qwen-VL), рамки автоматически подтягиваются к границам облаков по пикселям, а длинные вебтун-ленты режутся на сегменты. Повторные кадры берутся из перцептивного кэша с проверкой содержимого облаков.
+  - Отдельный переключатель **«Использовать Vision в режиме Live»** (выключен по умолчанию) защищает от лишнего расхода токенов при автопрокрутке.
 - **Спец-OCR для манги на ONNX** (Windows) — в «Тонкой настройке → Движок OCR» можно включить локальные модели поверх встроенного `onnxruntime` без установки PyTorch и без увеличения размера дистрибутива. Нужные языки скачиваются по кнопке с проверкой SHA-256: `manga-ocr` (~141 МБ) для вертикального японского и фуриганы, `PP-OCRv5` для корейского (~14 МБ), китайского (~85 МБ) и латиницы (~8 МБ). Для нескачанных языков автоматически используется встроенный Windows OCR.
 - **Синхронизация ПК ↔ Android** — в карточке тайтла и глоссария можно синхронизировать пользовательские глоссарии, словарик и профили тайтлов (без API-ключей и без потери локальных настроек). Доступно два способа:
-  - *По локальному Wi-Fi через QR-код* — ПК запускает временный локальный сервер с одноразовым токеном и показывает QR-код (плюс короткий адрес и 6-значный код для ручного ввода). На Android сканирование работает через сервисы Google Play без запроса разрешения на камеру.
+  - *По локальному Wi-Fi через QR-код* — ПК запускает временный локальный сервер с одноразовым токеном и показывает QR-код (плюс короткий адрес и 6-значный PIN с защитой от перебора для ручного ввода). На Android сканирование работает через сервисы Google Play без запроса разрешения на камеру, а подключение разрешено только в локальной сети.
   - *Через файл `.atlate.json`* — экспорт и импорт одним файлом (удобно передавать через Telegram или USB). При синхронизации и импорте данные объединяются на обоих устройствах без удаления.
 - **Офлайн-перевод** (Android) — переводчик «Офлайн» переводит прямо на телефоне, без интернета; языки скачиваются один раз, около 30 МБ каждый.
 - **Авто-глоссарий** — с ИИ-переводчиками (Gemini, Claude, OpenAI-совместимые) глоссарий может пополняться сам: новые имена и термины добавляются из переводов, повторы и случайные фразы отсеиваются. Добавленное помечено «авто» в редакторе.
@@ -170,7 +182,7 @@ SmartScreen and Play Protect may warn about an unknown app: choose “More info 
 |---|---|
 | Нажатие на «Аа» | Перевести область чтения. В первый раз её нужно выделить пальцем |
 | Нажатие на «✕» | Убрать перевод |
-| Долгое нажатие | Меню: новая зона, режим, остановка |
+| Долгое нажатие | Меню: повторить перевод, новая зона, режим, остановка |
 | Перетаскивание | Переместить кнопку |
 
 Чтобы проверить работу без читалки, нажмите **«Проверить на картинке»** или поделитесь
@@ -247,10 +259,10 @@ Google, Яндекс без ключа и DuckDuckGo работают через
 Это требование системы. Разрешение действует до остановки переводчика или блокировки экрана.
 
 **Работает ли без интернета?**
-Распознавание текста (включая локальные ONNX-модели на Windows) и речи в «Голосе в чат» работает
-на устройстве. Перевод выполняется онлайн-сервисами; без интернета переводит только переводчик
+Распознавание текста (включая локальные ONNX-модели на Windows) и речи в «Голосе в чат» (TinyASR и Whisper)
+работает на устройстве. Перевод выполняется онлайн-сервисами; без интернета переводит только переводчик
 «Офлайн» на Android — его языки скачиваются один раз. На Android модели распознавания текста
-скачиваются при первом использовании, на Windows модели ONNX OCR и Whisper скачиваются один раз по кнопке.
+скачиваются при первом использовании, на Windows модели ONNX OCR, TinyASR и Whisper скачиваются один раз по кнопке.
 
 **Не работает на моём Huawei или Honor.**
 Для распознавания на Android нужны сервисы Google Play. На телефонах без них оно недоступно.
@@ -270,6 +282,8 @@ Google, Яндекс без ключа и DuckDuckGo работают через
 Откройте тонкую настройку и измените параметр склейки строк. На Windows также помогает
 увеличить параметр «Увеличение перед OCR» или переключить «Движок OCR» на **«Спец-OCR для манги (ONNX)»**
 (`manga-ocr` для вертикального японского и фуриганы, `PP-OCRv5` для корейского, китайского и латиницы).
+Для латинских комиксов с заглавным шрифтом попробуйте переключатель **«Исправлять ошибки КАПС-шрифта»**,
+а для неудачного кадра — кнопку **«Повторить»** (перераспознаёт и переводит в обход кэша).
 С ИИ-переводчиками дополнительно помогает режим «Визуальный контекст (Vision)» — модель видит страницу
 и сама исправляет опечатки OCR.
 
@@ -280,8 +294,11 @@ Google, Яндекс без ключа и DuckDuckGo работают через
 распознанный текст. Уменьшенная копия страницы передаётся выбранному ИИ-переводчику только в том случае,
 если вы сами включили режим «Визуальный контекст (Vision)».
 
-Ключи API хранятся только на вашем устройстве. Синхронизация между ПК и Android работает напрямую
-по локальному Wi-Fi (через временный сервер с одноразовым токеном) или через файл `.atlate.json` —
+Ключи API хранятся только на вашем устройстве **в зашифрованном виде** (Windows DPAPI с привязкой к
+учётной записи Windows на ПК и Android Keystore на телефоне) и не отправляются по открытому `http://`
+на внешние серверы (для внешних серверов требуется `https://`; локальные адреса вроде `localhost`
+продолжают работать). Синхронизация между ПК и Android работает напрямую по локальному Wi-Fi (через
+временный сервер с одноразовым токеном и PIN с защитой от перебора) или через файл `.atlate.json` —
 без облачных серверов и без передачи API-ключей.
 
 ## Обратная связь
