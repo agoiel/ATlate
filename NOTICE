@@ -41,10 +41,12 @@ Windows version (bundled into the exe):
   Hugging Face tokenizers, hub ...... Apache-2.0
   sounddevice / PortAudio ........... MIT
   GNU FriBiDi ....................... LGPL-2.1+
+  TinyASR (dkaraush/tinyasr) ........ Apache-2.0
   Pangolin font ..................... SIL Open Font License 1.1
 
 Downloaded by the program when the user asks for it (not bundled):
   Whisper speech models (faster-whisper conversions by SYSTRAN) .. MIT
+  TinyASR speech models & tinylid (TelegramMessenger/TinyASR) .... Apache-2.0 (Silero VAD: MIT)
 
 Android version:
   Google ML Kit, Google Play services ... Google APIs Terms of Service /

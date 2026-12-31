@@ -37,15 +37,16 @@ from pathlib import Path
 
 import numpy as np
 
-from . import i18n, languages
+from . import i18n, languages, tinyasr
 from .config import DATA_ROOT, GLOSSARY_DIR
 from .glossary import Glossary, GlossaryEntry
 from .i18n import tr
 
-RATE = 16000                    # Whisper слушает 16 кГц, моно
+RATE = 16000                    # Whisper и TinyASR слушают 16 кГц, моно
 MODELS_DIR = DATA_ROOT / "models"
-# Модели распознавания: «быстрая» и «точная». Размер — для подписи в настройках.
+# Модели распознавания: TinyASR (Telegram) + Whisper («быстрая» и «точная»). Размер — для подписи в настройках.
 MODELS = {
+    "tinyasr": {"mb": 39},
     "base": {"repo": "Systran/faster-whisper-base", "mb": 145},
     "small": {"repo": "Systran/faster-whisper-small", "mb": 484},
 }
@@ -64,9 +65,31 @@ class VoiceError(RuntimeError):
     """Понятное сообщение для игрока: что не так и что сделать."""
 
 
+def whisper_available() -> bool:
+    """Есть ли в сборке faster-whisper + CTranslate2."""
+    return all(importlib.util.find_spec(m) is not None for m in ("faster_whisper", "ctranslate2"))
+
+
+def tinyasr_available() -> bool:
+    """Есть ли в сборке нативная библиотека TinyASR (libs/tinyasr.dll)."""
+    return tinyasr.available()
+
+
 def available() -> bool:
-    """Есть ли в этой сборке распознавание речи и запись звука."""
-    return all(importlib.util.find_spec(m) is not None for m in ("faster_whisper", "ctranslate2", "sounddevice"))
+    """Есть ли в этой сборке распознавание речи (TinyASR или Whisper) и запись звука."""
+    return importlib.util.find_spec("sounddevice") is not None and (tinyasr_available() or whisper_available())
+
+
+def effective_model(cfg) -> str:
+    """Какой движок использовать по настройкам с учётом доступных в этой сборке."""
+    name = cfg.get("voice_model") or "tinyasr"
+    if name not in MODELS:
+        name = "tinyasr"
+    if name == "tinyasr" and not tinyasr_available() and whisper_available():
+        return "base"
+    if name != "tinyasr" and not whisper_available() and tinyasr_available():
+        return "tinyasr"
+    return name
 
 
 def my_language(cfg) -> str:
@@ -82,20 +105,41 @@ def chat_language(cfg) -> str:
     return code if code in languages.voice_languages() else "en"
 
 
+def model_langs(cfg) -> tuple[str, str]:
+    return my_language(cfg), chat_language(cfg)
+
+
 # ================================================================ модель распознавания
 def model_dir(name: str) -> Path:
+    if name == "tinyasr":
+        return MODELS_DIR / "tinyasr"
     return MODELS_DIR / f"whisper-{name}"
 
 
-def model_ready(name: str) -> bool:
+def model_mb(name: str, langs: tuple[str, ...] | list[str] | None = None, missing_only: bool = False) -> int:
+    if name == "tinyasr":
+        return tinyasr.download_mb(langs or ("ru", "en"), model_dir("tinyasr"), missing_only=missing_only)
+    return MODELS.get(name, MODELS["base"])["mb"]
+
+
+def model_ready(name: str, langs: tuple[str, ...] | list[str] | None = None) -> bool:
+    if name == "tinyasr":
+        return tinyasr.packs_ready(langs or ("ru", "en"), model_dir("tinyasr"))
     d = model_dir(name)
     return all((d / f).is_file() and (d / f).stat().st_size > 0 for f in MODEL_FILES)
 
 
 def download_model(name: str, progress: Callable[[int, int], None] | None = None,
-                   cancelled: Callable[[], bool] | None = None) -> None:
-    """Скачать модель в models/whisper-<name>. Сначала во временную папку: оборванная загрузка
-    не выдаётся за готовую модель. progress(скачано, всего) — в байтах."""
+                   cancelled: Callable[[], bool] | None = None,
+                   langs: tuple[str, ...] | list[str] | None = None) -> None:
+    """Скачать модель в models/whisper-<name> или models/tinyasr. Сначала во временную папку:
+    оборванная загрузка не выдаётся за готовую модель. progress(скачано, всего) — в байтах."""
+    if name == "tinyasr":
+        try:
+            tinyasr.download_packs(langs or ("ru", "en"), model_dir("tinyasr"), progress, cancelled)
+        except tinyasr.TinyAsrError as e:
+            raise VoiceError(str(e)) from e
+        return
     import requests
 
     info = MODELS[name]
@@ -221,21 +265,26 @@ class Heard:
 
 
 class Recognizer:
-    """Whisper на процессоре. Модель загружается при первой фразе и остаётся в памяти,
-    пока функция включена (около 200 МБ для быстрой модели)."""
+    """Распознавание речи на процессоре (TinyASR или Whisper). Модель загружается при первой
+    фразе и остаётся в памяти, пока функция включена (~90 МБ для TinyASR, ~200 МБ для Whisper base)."""
 
     def __init__(self):
         self._model = None
         self._name = ""
+        self._tiny = tinyasr.TinyAsrEngine()
         self._lock = threading.Lock()
 
     def unload(self) -> None:
         with self._lock:
             self._model, self._name = None, ""
+        self._tiny.unload()
 
-    def preload(self, name: str) -> None:
+    def preload(self, name: str, langs: tuple[str, ...] | list[str] | None = None) -> None:
         """Загрузить модель заранее (в фоне), чтобы первая фраза не ждала лишнюю секунду."""
         try:
+            if name == "tinyasr":
+                self._tiny.preload(langs or ("ru", "en"), model_dir("tinyasr"), cpu_threads())
+                return
             with self._lock:
                 self._load(name)
         except Exception:  # noqa: BLE001 — не вышло сейчас — загрузится при первой фразе с понятной ошибкой
@@ -252,6 +301,12 @@ class Recognizer:
 
     def recognize(self, audio: np.ndarray, name: str, mine: str, chat: str, words: list[str] = ()) -> Heard:
         """words — слова из словаря для чата (на моём языке): их легче узнать в речи."""
+        if name == "tinyasr":
+            try:
+                text, lang = self._tiny.recognize(audio, mine, chat, model_dir("tinyasr"), cpu_threads(), words)
+            except tinyasr.TinyAsrError as e:
+                raise VoiceError(str(e)) from e
+            return Heard(text, lang)
         vad = _faster_whisper().vad
         with self._lock:
             model = self._load(name)
@@ -565,7 +620,7 @@ def process(audio: np.ndarray, cfg, recognizer: Recognizer) -> Phrase:
     mine, chat = my_language(cfg), chat_language(cfg)
     glossary = chat_glossary(cfg, mine, chat)
     words = [e.source.strip() for e in glossary.entries if e.source.strip()] if glossary else []
-    heard = recognizer.recognize(audio, cfg.get("voice_model", "base"), mine, chat, words)
+    heard = recognizer.recognize(audio, effective_model(cfg), mine, chat, words)
     if not heard.text:
         raise VoiceError(tr("Речь не распознана — скажите фразу ещё раз."))
     if languages.whisper_code(heard.lang) == languages.whisper_code(chat):

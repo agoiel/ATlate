@@ -178,9 +178,11 @@ class VoiceController(QObject):
 
     def preload(self) -> None:
         """Функция включена и модель скачана — загрузить её в фоне заранее."""
-        name = self.cfg.get("voice_model", "base")
-        if self.cfg.get("voice_enabled") and voice.model_ready(name):
-            threading.Thread(target=self.recognizer.preload, args=(name,), daemon=True, name="voice-load").start()
+        name = voice.effective_model(self.cfg)
+        langs = voice.model_langs(self.cfg)
+        ready = voice.model_ready(name, langs) if name == "tinyasr" else voice.model_ready(name)
+        if self.cfg.get("voice_enabled") and ready:
+            threading.Thread(target=self.recognizer.preload, args=(name, langs), daemon=True, name="voice-load").start()
 
     # ------------------------------------------------------------ запись
     def press(self, combo: str = "") -> None:
@@ -191,7 +193,9 @@ class VoiceController(QObject):
         if self.state == "busy":
             self.toast.show_state("busy", tr("Ещё распознаю прошлую фразу…"), seconds=2)
             return
-        if not voice.model_ready(self.cfg.get("voice_model", "base")):
+        name = voice.effective_model(self.cfg)
+        ready = voice.model_ready(name, voice.model_langs(self.cfg)) if name == "tinyasr" else voice.model_ready(name)
+        if not ready:
             self._on_error(tr("Модель распознавания не скачана — скачайте её в карточке «Голос в чат»."))
             return
         rec = voice.Recorder(self.cfg.get("voice_mic", ""))
@@ -295,9 +299,10 @@ class ModelDownload(QObject):
     done = Signal()
     failed = Signal(str)
 
-    def __init__(self, name: str, parent=None):
+    def __init__(self, name: str, parent=None, langs: tuple[str, ...] | list[str] | None = None):
         super().__init__(parent)
         self.name = name
+        self.langs = langs
         self._cancel = False
         self.running = False
 
@@ -310,7 +315,8 @@ class ModelDownload(QObject):
 
     def _run(self) -> None:
         try:
-            voice.download_model(self.name, lambda a, b: self.progress.emit(a, b), lambda: self._cancel)
+            voice.download_model(self.name, lambda a, b: self.progress.emit(a, b), lambda: self._cancel,
+                                 langs=self.langs)
         except voice.VoiceError as e:
             self.running = False
             self.failed.emit(str(e))

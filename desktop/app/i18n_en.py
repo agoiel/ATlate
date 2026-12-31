@@ -845,4 +845,16 @@ EN: dict[str, str] = {
     'Исправлять ошибки КАПС-шрифта': 'Fix ALL-CAPS OCR glitches',
     'Для английских сканов: правит случайные g/l/0/1 внутри заглавных слов (THIg lg → THIS IS)':
         'For English scans: fixes stray g/l/0/1 inside uppercase words (THIg lg → THIS IS)',
+    # TinyASR (Telegram)
+    'TinyASR (Telegram) · ~{0} МБ': 'TinyASR (Telegram) · ~{0} MB',
+    'Рекомендуется: быстрее и точнее на русском, меньше памяти':
+        'Recommended: faster and more accurate, uses less memory',
+    'Модель для выбранных языков скачана — можно пользоваться.':
+        'Model for the selected languages is downloaded — ready to use.',
+    'Для выбранных языков нужно докачать пакет: ~{0} МБ.':
+        'An extra language pack is needed for the selected languages: ~{0} MB.',
+    'Библиотека TinyASR не найдена в этой сборке.': 'The TinyASR library is missing from this build.',
+    'Не удалось загрузить модель определения языка (tinylid).': 'Could not load the language detection model (tinylid).',
+    'Не удалось загрузить модель TinyASR: {0}': 'Could not load the TinyASR model: {0}',
+    'Не удалось запустить распознавание TinyASR: {0}': 'Could not start TinyASR recognition: {0}',
 }

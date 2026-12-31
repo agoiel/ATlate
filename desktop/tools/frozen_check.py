@@ -60,6 +60,7 @@ def _voice(model_dir: str, wav: str) -> list[tuple[str, bool]]:
     except Exception as e:  # noqa: BLE001
         print("     sounddevice:", e)
         out.append(("PortAudio подхватился", False))
+    real_model_dir = voice.model_dir
     voice.model_dir = lambda _name: Path(model_dir)
     rec = voice.Recognizer()
     try:
@@ -79,7 +80,40 @@ def _voice(model_dir: str, wav: str) -> list[tuple[str, bool]]:
     except Exception as e:  # noqa: BLE001
         print("     распознавание:", type(e).__name__, e)
         out.append(("речь распознаётся (CTranslate2, VAD, токенизатор)", False))
+    finally:
+        voice.model_dir = real_model_dir
+        rec.unload()
     out.append(("PyAV не попал в сборку (не нужен)", "av" not in sys.modules or not getattr(sys.modules["av"], "__file__", None)))
+    return out
+
+
+def _tinyasr(models_dir: str, wav: str) -> list[tuple[str, bool]]:
+    import numpy as np
+
+    from app import tinyasr, voice
+    out = [("TinyASR: tinyasr.dll подхватилась в сборке", tinyasr.available())]
+    if not tinyasr.available():
+        return out
+    real_dir = voice.MODELS_DIR
+    voice.MODELS_DIR = Path(models_dir).parent
+    rec = voice.Recognizer()
+    try:
+        if wav:
+            import wave
+            with wave.open(wav) as w:
+                a = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+                a = voice.resample(a, w.getframerate())
+            h = rec.recognize(a, "tinyasr", "ru", "en")
+            print(f"     TinyASR распознано: {h.lang} {h.text!r}")
+            out.append(("TinyASR: речь распознаётся (tinyasr.dll + tinylid + VAD)",
+                        bool(h.text) and h.lang == "en" and "bridge" in h.text.lower()))
+        out.append(("TinyASR: тишина — пусто", rec.recognize(np.zeros(32000, np.float32), "tinyasr", "ru", "en").text == ""))
+    except Exception as e:  # noqa: BLE001
+        print("     TinyASR:", type(e).__name__, e)
+        out.append(("TinyASR: речь распознаётся (tinyasr.dll + tinylid + VAD)", False))
+    finally:
+        voice.MODELS_DIR = real_dir
+        rec.unload()
     return out
 
 
@@ -117,7 +151,12 @@ rows += _single()
 rows += _onnx_ocr()
 if "--voice" in sys.argv:
     i = sys.argv.index("--voice")
-    rows += _voice(sys.argv[i + 1], sys.argv[i + 2] if len(sys.argv) > i + 2 else "")
+    wav = sys.argv[i + 2] if len(sys.argv) > i + 2 and not sys.argv[i + 2].startswith("--") else ""
+    rows += _voice(sys.argv[i + 1], wav)
+if "--tinyasr" in sys.argv:
+    i = sys.argv.index("--tinyasr")
+    wav = sys.argv[i + 2] if len(sys.argv) > i + 2 and not sys.argv[i + 2].startswith("--") else ""
+    rows += _tinyasr(sys.argv[i + 1], wav)
 for name, ok in rows:
     print(f"{'OK  ' if ok else 'FAIL'} {name}")
 print(f"FriBiDi: {app.fribidi or 'не загружался'}")
