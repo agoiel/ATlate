@@ -15,9 +15,18 @@ if errorlevel 1 goto fail
 rem FriBiDi: proper Arabic and Thai text layout in Studio. Needs MSYS2 (https://www.msys2.org);
 rem without it the build still works, Studio then uses simple text layout.
 if not exist "libs\libfribidi-0.dll" if exist "C:\msys64\usr\bin\bash.exe" powershell -NoProfile -ExecutionPolicy Bypass -File tools\get_fribidi.ps1
+
+rem TinyASR (Telegram): fast offline speech recognition in Voice to chat. Needs Rust (https://rustup.rs);
+rem without it the build still works, Voice to chat then uses Whisper.
+if exist "%USERPROFILE%\.cargo\bin\cargo.exe" set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+if not exist "libs\tinyasr.dll" (
+    where cargo >nul 2>nul && powershell -NoProfile -ExecutionPolicy Bypass -File tools\get_tinyasr.ps1
+)
+
 set LIBS=
-if exist "libs\libfribidi-0.dll" set LIBS=--add-data "libs;libs"
-if not defined LIBS echo Note: FriBiDi not found - Arabic and Thai text in Studio will use simple layout.
+if exist "libs\*.dll" set LIBS=--add-data "libs;libs"
+if not exist "libs\libfribidi-0.dll" echo Note: FriBiDi not found - Arabic and Thai text in Studio will use simple layout.
+if not exist "libs\tinyasr.dll" echo Note: TinyASR not found - needs Rust/cargo; Voice to chat will use Whisper only.
 
 echo.
 echo Building exe, this takes 1-3 minutes...
