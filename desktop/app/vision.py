@@ -58,6 +58,54 @@ def hamming(a: int, b: int) -> int:
     return bin((a ^ b) & 0xFFFFFFFFFFFFFFFF).count("1")
 
 
+def frame_thumb(img: Image.Image, size: int = 32) -> np.ndarray:
+    """Компактный grayscale-отпечаток кадра (32×32) для перепроверки кандидатов dHash-кэша."""
+    return np.asarray(img.convert("L").resize((size, size), Image.Resampling.BILINEAR), dtype=np.uint8)
+
+
+def _gray_patch(gray: np.ndarray, box: Box, size: int = 16) -> np.ndarray | None:
+    h, w = gray.shape[:2]
+    x1 = max(0, min(w - 1, int(box.x)))
+    y1 = max(0, min(h - 1, int(box.y)))
+    x2 = max(x1 + 1, min(w, int(box.x2)))
+    y2 = max(y1 + 1, min(h, int(box.y2)))
+    crop = gray[y1:y2, x1:x2]
+    if crop.size == 0:
+        return None
+    return np.asarray(Image.fromarray(crop, mode="L").resize((size, size), Image.Resampling.BILINEAR), dtype=np.uint8)
+
+
+def bubble_patches(img: Image.Image, boxes: Sequence[Box], size: int = 16) -> list[np.ndarray | None]:
+    """Локальные grayscale-отпечатки (16×16) областей облаков — ловят смену текста на том же фоне."""
+    if not boxes:
+        return []
+    gray = np.asarray(img.convert("L"), dtype=np.uint8)
+    return [_gray_patch(gray, b, size) for b in boxes]
+
+
+def frames_match(old_thumb: np.ndarray, new_thumb: np.ndarray,
+                 old_patches: Sequence[np.ndarray | None],
+                 new_img: Image.Image, boxes: Sequence[Box]) -> bool:
+    """Проверить, что кандидат из dHash-кэша действительно совпадает по кадру и тексту в облаках."""
+    if old_thumb.shape != new_thumb.shape:
+        return False
+    diff = np.abs(old_thumb.astype(np.int16) - new_thumb.astype(np.int16))
+    if float(diff.mean()) > 6.0 or float((diff > 24).mean()) > 0.025:
+        return False
+    if boxes and old_patches:
+        gray = np.asarray(new_img.convert("L"), dtype=np.uint8)
+        for box, old_p in zip(boxes, old_patches):
+            if old_p is None:
+                continue
+            new_p = _gray_patch(gray, box, old_p.shape[0])
+            if new_p is None or new_p.shape != old_p.shape:
+                return False
+            pdiff = np.abs(old_p.astype(np.int16) - new_p.astype(np.int16))
+            if float(pdiff.mean()) > 6.0 or float((pdiff > 25).mean()) > 0.05:
+                return False
+    return True
+
+
 def _resize(img: Image.Image, max_side: int) -> tuple[Image.Image, float]:
     rgb = img.convert("RGB")
     w, h = rgb.size
@@ -148,7 +196,8 @@ def _sample_bg(arr: np.ndarray | None, box: Box, sfx: bool) -> tuple[str, tuple[
     # Берём пиксели по краю рамки — они ближе всего к цвету фона облака
     border = np.concatenate([patch[0, :], patch[-1, :], patch[:, 0], patch[:, -1]], axis=0)
     med = np.median(border, axis=0)
-    std = float(np.std(border))
+    # Считаем std поканально (по пикселям внутри R, G, B), чтобы однородные цветные плашки не считались «free»
+    std = float(np.std(border.astype(np.float32), axis=0).mean())
     rgb = (int(med[0]), int(med[1]), int(med[2]))
     luma = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
     if sfx or std > 52.0:
@@ -331,17 +380,67 @@ def _iou(a: Box, b: Box) -> float:
     return inter / area if area > 0 else 0.0
 
 
-def dedupe_bubbles(bubbles: Sequence[Bubble], iou_threshold: float = 0.45) -> list[Bubble]:
-    """Убрать дубликаты облаков на стыках вертикальных тайлов вебтуна."""
+def _text_similarity(a: str, b: str) -> float:
+    sa = "".join(a.lower().split())
+    sb = "".join(b.lower().split())
+    if not sa or not sb:
+        return 0.0
+    if sa == sb:
+        return 1.0
+    if sa in sb or sb in sa:
+        return min(len(sa), len(sb)) / max(len(sa), len(sb))
+    if len(sa) < 2 or len(sb) < 2:
+        return 0.0
+    ga = {sa[i:i + 2] for i in range(len(sa) - 1)}
+    gb = {sb[i:i + 2] for i in range(len(sb) - 1)}
+    union = len(ga | gb)
+    return len(ga & gb) / union if union else 0.0
+
+
+def tile_seam_margin(box: Box, tile_y1: int, tile_y2: int, img_height: int) -> float:
+    """Расстояние от блока до ближайшего внутреннего стыка тайла (бесконечность, если стыков нет)."""
+    margin = float("inf")
+    if tile_y1 > 0:
+        margin = min(margin, max(0.0, box.y - tile_y1))
+    if tile_y2 < img_height:
+        margin = min(margin, max(0.0, tile_y2 - box.y2))
+    return margin
+
+
+def dedupe_bubbles(bubbles: Sequence[Bubble], iou_threshold: float = 0.45,
+                   tile_meta: Sequence[tuple[int, float]] | None = None) -> list[Bubble]:
+    """Убрать дубликаты облаков на стыках вертикальных тайлов вебтуна.
+
+    tile_meta — опциональные пары ``(tile_index, seam_margin)``:
+    - внутри одного тайла склеиваются только почти совпадающие рамки (IoU >= 0.75) или похожий текст;
+    - на стыке соседних тайлов блок вдали от линии разреза имеет приоритет над обрезанным у края.
+    """
     kept: list[Bubble] = []
-    for b in bubbles:
+    kept_meta: list[tuple[int, float]] = []
+    for idx, b in enumerate(bubbles):
+        meta = tile_meta[idx] if tile_meta is not None and idx < len(tile_meta) else (-1, float("inf"))
         dup_idx = -1
         for i, prev in enumerate(kept):
-            if _iou(b.box, prev.box) >= iou_threshold:
-                dup_idx = i
-                break
+            iou = _iou(b.box, prev.box)
+            if iou < iou_threshold:
+                continue
+            same_tile = tile_meta is not None and meta[0] >= 0 and meta[0] == kept_meta[i][0]
+            if same_tile and iou < 0.75:
+                sim = max(_text_similarity(b.text, prev.text), _text_similarity(b.translation, prev.translation))
+                if sim < 0.4:
+                    continue
+            dup_idx = i
+            break
         if dup_idx < 0:
             kept.append(b)
-        elif len(b.translation) + len(b.text) > len(kept[dup_idx].translation) + len(kept[dup_idx].text):
-            kept[dup_idx] = b
+            kept_meta.append(meta)
+        else:
+            prev = kept[dup_idx]
+            prev_cut = kept_meta[dup_idx][1] < 12.0
+            cur_cut = meta[1] < 12.0
+            cur_rank = (not cur_cut, len(b.translation) + len(b.text))
+            prev_rank = (not prev_cut, len(prev.translation) + len(prev.text))
+            if cur_rank > prev_rank:
+                kept[dup_idx] = b
+                kept_meta[dup_idx] = meta
     return kept

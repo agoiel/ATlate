@@ -97,31 +97,114 @@ object Vision {
         it.tiltLineH = b.tiltLineH
     }
 
-    /** LRU-кэш результатов Full Vision по перцептивному dHash кадра (защищает от повторной траты токенов). */
+    /** Компактный grayscale-отпечаток кадра (32×32) для перепроверки кандидатов dHash-кэша. */
+    internal fun frameThumb(img: PixelImage, size: Int = 32): IntArray {
+        val out = IntArray(size * size)
+        if (img.width <= 0 || img.height <= 0) return out
+        for (y in 0 until size) {
+            val sy = ((y + 0.5f) * img.height / size).toInt().coerceIn(0, img.height - 1)
+            val row = y * size
+            for (x in 0 until size) {
+                val sx = ((x + 0.5f) * img.width / size).toInt().coerceIn(0, img.width - 1)
+                val c = img.at(sx, sy)
+                out[row + x] = (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+            }
+        }
+        return out
+    }
+
+    internal fun grayPatch(img: PixelImage, box: Box, size: Int = 16): IntArray? {
+        if (img.width <= 0 || img.height <= 0) return null
+        val x1 = box.x.toInt().coerceIn(0, img.width - 1)
+        val y1 = box.y.toInt().coerceIn(0, img.height - 1)
+        val x2 = box.x2.toInt().coerceIn(x1 + 1, img.width)
+        val y2 = box.y2.toInt().coerceIn(y1 + 1, img.height)
+        val bw = x2 - x1
+        val bh = y2 - y1
+        if (bw <= 0 || bh <= 0) return null
+        val out = IntArray(size * size)
+        for (y in 0 until size) {
+            val sy = (y1 + ((y + 0.5f) * bh / size).toInt()).coerceIn(y1, y2 - 1)
+            val row = y * size
+            for (x in 0 until size) {
+                val sx = (x1 + ((x + 0.5f) * bw / size).toInt()).coerceIn(x1, x2 - 1)
+                val c = img.at(sx, sy)
+                out[row + x] = (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+            }
+        }
+        return out
+    }
+
+    internal fun framesMatch(
+        oldThumb: IntArray,
+        newThumb: IntArray,
+        oldPatches: List<IntArray?>,
+        newImg: PixelImage,
+        boxes: List<Box>,
+    ): Boolean {
+        if (oldThumb.size != newThumb.size || oldThumb.isEmpty()) return false
+        var sum = 0
+        var big = 0
+        for (i in oldThumb.indices) {
+            val d = abs(oldThumb[i] - newThumb[i])
+            sum += d
+            if (d > 24) big++
+        }
+        if (sum.toDouble() / oldThumb.size > 6.0 || big.toDouble() / oldThumb.size > 0.025) return false
+        if (boxes.isNotEmpty() && oldPatches.isNotEmpty()) {
+            val n = min(boxes.size, oldPatches.size)
+            for (idx in 0 until n) {
+                val oldP = oldPatches[idx] ?: continue
+                val side = sqrt(oldP.size.toDouble()).roundToInt().coerceAtLeast(1)
+                val newP = grayPatch(newImg, boxes[idx], side) ?: return false
+                if (newP.size != oldP.size) return false
+                var pSum = 0
+                var pBig = 0
+                for (i in oldP.indices) {
+                    val d = abs(oldP[i] - newP[i])
+                    pSum += d
+                    if (d > 25) pBig++
+                }
+                if (pSum.toDouble() / oldP.size > 6.0 || pBig.toDouble() / oldP.size > 0.05) return false
+            }
+        }
+        return true
+    }
+
+    /** LRU-кэш результатов Full Vision: dHash как первичный фильтр + проверка кадра и локальных облаков. */
     class FrameCache(private val maxSize: Int = 20, private val maxDist: Int = DHASH_MAX_DIST) {
-        private data class Key(val hash: Long, val scope: String)
-        private val map = LinkedHashMap<Key, List<Bubble>>(maxSize + 1, 0.75f, true)
+        private data class Key(val hash: Long, val scope: String, val thumbHash: Int)
+        private class Entry(val bubbles: List<Bubble>, val thumb: IntArray?, val patches: List<IntArray?>)
+        private val map = LinkedHashMap<Key, Entry>(maxSize + 1, 0.75f, true)
 
         @Synchronized
-        fun get(hash: Long, scope: String): List<Bubble>? {
-            var bestKey: Key? = null
-            var bestDist = maxDist + 1
+        fun get(hash: Long, scope: String, img: PixelImage? = null): List<Bubble>? {
+            val cands = ArrayList<Pair<Int, Key>>()
             for (k in map.keys) {
                 if (k.scope != scope) continue
                 val d = hamming(k.hash, hash)
-                if (d <= maxDist && d < bestDist) {
-                    bestDist = d
-                    bestKey = k
-                    if (d == 0) break
-                }
+                if (d <= maxDist) cands.add(d to k)
             }
-            val found = bestKey?.let { map[it] } ?: return null
-            return found.map { copyBubble(it) }
+            if (cands.isEmpty()) return null
+            cands.sortBy { it.first }
+            val newThumb = img?.let { frameThumb(it) }
+            for ((_, k) in cands) {
+                val e = map[k] ?: continue
+                if (img != null && e.thumb != null && newThumb != null) {
+                    if (!framesMatch(e.thumb, newThumb, e.patches, img, e.bubbles.map { it.box })) continue
+                }
+                return e.bubbles.map { copyBubble(it) }
+            }
+            return null
         }
 
         @Synchronized
-        fun put(hash: Long, scope: String, bubbles: List<Bubble>) {
-            map[Key(hash, scope)] = bubbles.map { copyBubble(it) }
+        fun put(hash: Long, scope: String, bubbles: List<Bubble>, img: PixelImage? = null) {
+            val copied = bubbles.map { copyBubble(it) }
+            val thumb = img?.let { frameThumb(it) }
+            val patches = if (img != null) copied.map { grayPatch(img, it.box) } else emptyList()
+            val key = Key(hash, scope, thumb?.contentHashCode() ?: 0)
+            map[key] = Entry(copied, thumb, patches)
             while (map.size > maxSize) {
                 val it = map.entries.iterator()
                 if (it.hasNext()) { it.next(); it.remove() } else break
@@ -367,7 +450,17 @@ object Vision {
         return if (out.length() > 0) out to detected else null
     }
 
-    private fun sampleBg(img: PixelImage?, box: Box, sfx: Boolean): Pair<String, Int> {
+    private fun channelStd(vals: List<Int>): Double {
+        val m = vals.sum().toDouble() / vals.size
+        var v = 0.0
+        for (x in vals) {
+            val d = x - m
+            v += d * d
+        }
+        return sqrt(v / vals.size)
+    }
+
+    internal fun sampleBg(img: PixelImage?, box: Box, sfx: Boolean): Pair<String, Int> {
         if (img == null || img.width <= 0 || img.height <= 0) {
             return (if (sfx) "free" else "bubble") to Color.WHITE
         }
@@ -379,9 +472,9 @@ object Vision {
         val gs = ArrayList<Int>()
         val bs = ArrayList<Int>()
         fun add(px: Int) {
-            rs.add(Color.red(px))
-            gs.add(Color.green(px))
-            bs.add(Color.blue(px))
+            rs.add((px shr 16) and 0xFF)
+            gs.add((px shr 8) and 0xFF)
+            bs.add(px and 0xFF)
         }
         val stepX = max(1, (x2 - x1) / 16)
         val stepY = max(1, (y2 - y1) / 16)
@@ -395,13 +488,9 @@ object Vision {
         val g = gs[gs.size / 2]
         val b = bs[bs.size / 2]
         val luma = 0.299 * r + 0.587 * g + 0.114 * b
-        val mean = (rs.sum() + gs.sum() + bs.sum()).toDouble() / (rs.size * 3)
-        var variance = 0.0
-        for (i in rs.indices) {
-            variance += (rs[i] - mean) * (rs[i] - mean) + (gs[i] - mean) * (gs[i] - mean) + (bs[i] - mean) * (bs[i] - mean)
-        }
-        val std = sqrt(variance / (rs.size * 3))
-        val color = Color.rgb(r, g, b)
+        // Считаем std поканально (по пикселям внутри R, G, B), чтобы однородные цветные плашки не считались «free»
+        val std = (channelStd(rs) + channelStd(gs) + channelStd(bs)) / 3.0
+        val color = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         val kind = when {
             sfx || std > 52.0 -> "free"
             luma >= 195.0 -> "bubble"
@@ -599,15 +688,69 @@ object Vision {
         return if (area > 0f) inter / area else 0f
     }
 
+    private fun textSimilarity(a: String, b: String): Float {
+        val sa = a.lowercase().filterNot { it.isWhitespace() }
+        val sb = b.lowercase().filterNot { it.isWhitespace() }
+        if (sa.isEmpty() || sb.isEmpty()) return 0f
+        if (sa == sb) return 1f
+        if (sa in sb || sb in sa) return min(sa.length, sb.length).toFloat() / max(sa.length, sb.length)
+        if (sa.length < 2 || sb.length < 2) return 0f
+        val ga = HashSet<String>(sa.length)
+        for (i in 0 until sa.length - 1) ga.add(sa.substring(i, i + 2))
+        val gb = HashSet<String>(sb.length)
+        for (i in 0 until sb.length - 1) gb.add(sb.substring(i, i + 2))
+        var inter = 0
+        for (g in ga) if (g in gb) inter++
+        val union = ga.size + gb.size - inter
+        return if (union > 0) inter.toFloat() / union else 0f
+    }
+
+    /** Расстояние от блока до ближайшего внутреннего стыка тайла (бесконечность, если стыков нет). */
+    fun tileSeamMargin(box: Box, tileY1: Int, tileY2: Int, imgHeight: Int): Float {
+        var margin = Float.POSITIVE_INFINITY
+        if (tileY1 > 0) margin = min(margin, max(0f, box.y - tileY1))
+        if (tileY2 < imgHeight) margin = min(margin, max(0f, tileY2 - box.y2))
+        return margin
+    }
+
     /** Убрать дубликаты облаков на стыках вертикальных тайлов вебтуна. */
-    fun dedupeBubbles(bubbles: List<Bubble>, iouThreshold: Float = 0.45f): List<Bubble> {
+    fun dedupeBubbles(
+        bubbles: List<Bubble>,
+        iouThreshold: Float = 0.45f,
+        tileMeta: List<Pair<Int, Float>>? = null,
+    ): List<Bubble> {
         val kept = ArrayList<Bubble>()
-        for (b in bubbles) {
-            val dupIdx = kept.indexOfFirst { iou(b.box, it.box) >= iouThreshold }
+        val keptMeta = ArrayList<Pair<Int, Float>>()
+        for (idx in bubbles.indices) {
+            val b = bubbles[idx]
+            val meta = if (tileMeta != null && idx < tileMeta.size) tileMeta[idx] else (-1 to Float.POSITIVE_INFINITY)
+            var dupIdx = -1
+            for (i in kept.indices) {
+                val prev = kept[i]
+                val overlap = iou(b.box, prev.box)
+                if (overlap < iouThreshold) continue
+                val sameTile = tileMeta != null && meta.first >= 0 && meta.first == keptMeta[i].first
+                if (sameTile && overlap < 0.75f) {
+                    val sim = max(textSimilarity(b.text, prev.text), textSimilarity(b.translation, prev.translation))
+                    if (sim < 0.4f) continue
+                }
+                dupIdx = i
+                break
+            }
             if (dupIdx < 0) {
                 kept.add(b)
-            } else if (b.translation.length + b.text.length > kept[dupIdx].translation.length + kept[dupIdx].text.length) {
-                kept[dupIdx] = b
+                keptMeta.add(meta)
+            } else {
+                val prev = kept[dupIdx]
+                val prevCut = keptMeta[dupIdx].second < 12f
+                val curCut = meta.second < 12f
+                val curRich = b.translation.length + b.text.length
+                val prevRich = prev.translation.length + prev.text.length
+                val better = (!curCut && prevCut) || (curCut == prevCut && curRich > prevRich)
+                if (better) {
+                    kept[dupIdx] = b
+                    keptMeta[dupIdx] = meta
+                }
             }
         }
         return kept

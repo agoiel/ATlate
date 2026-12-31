@@ -1,6 +1,7 @@
 package com.manhwatranslator.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -50,5 +51,42 @@ class PipelineHistoryTest {
         assertEquals(listOf("Line 2" to "Строка 2", "Line 3" to "Строка 3"), forced)
 
         assertTrue(Pipeline.historyForRequest(history, limit = 0).isEmpty())
+    }
+
+    @Test
+    fun cacheKeyInvalidatesOnModelScreenAndMatchedGlossaryOnly() {
+        val gBase = Glossary(
+            name = "G",
+            entries = listOf(
+                GlossaryEntry("강진우", "Кан Чину"),
+                GlossaryEntry("길드", "Гильдия"),
+            ),
+        )
+        val gWithUnrelated = Glossary(
+            name = "G",
+            entries = listOf(
+                GlossaryEntry("강진우", "Кан Чину"),
+                GlossaryEntry("길드", "Гильдия"),
+                GlossaryEntry("마왕", "Владыка демонов"),
+            ),
+        )
+        val gEditedMatch = Glossary(
+            name = "G",
+            entries = listOf(
+                GlossaryEntry("강진우", "Кан Джину"),
+                GlossaryEntry("길드", "Гильдия"),
+            ),
+        )
+
+        val kBase = Pipeline.cacheKey("ko", "ru", "gemini", "gemini-a", "강진우가 왔다", gBase, screen = false)
+        val kUnrelated = Pipeline.cacheKey("ko", "ru", "gemini", "gemini-a", "강진우가 왔다", gWithUnrelated, screen = false)
+        val kEdited = Pipeline.cacheKey("ko", "ru", "gemini", "gemini-a", "강진우가 왔다", gEditedMatch, screen = false)
+        val kModel = Pipeline.cacheKey("ko", "ru", "gemini", "gemini-b", "강진우가 왔다", gBase, screen = false)
+        val kScreen = Pipeline.cacheKey("ko", "ru", "gemini", "gemini-a", "강진우가 왔다", gBase, screen = true)
+
+        assertEquals(kBase, kUnrelated)
+        assertNotEquals(kBase, kEdited)
+        assertNotEquals(kBase, kModel)
+        assertNotEquals(kBase, kScreen)
     }
 }
