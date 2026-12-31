@@ -14,14 +14,14 @@ if (-not (Test-Path $bash)) {
     Write-Host "MSYS2 not found in $Msys - FriBiDi skipped (Studio uses simple text layout)"
     exit 1
 }
-& $bash -lc "pacman -Sy --noconfirm --needed mingw-w64-x86_64-fribidi"
+& $bash -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-fribidi"
 if ($LASTEXITCODE -ne 0) { throw "pacman failed with code $LASTEXITCODE" }
-$version = (& $bash -lc "pacman -Q mingw-w64-x86_64-fribidi").Trim()
+$version = (& $bash -lc "pacman -Q mingw-w64-ucrt-x86_64-fribidi").Trim()
 
 $libs = Join-Path (Split-Path $PSScriptRoot -Parent) "libs"
 New-Item -ItemType Directory -Force $libs | Out-Null
-Copy-Item (Join-Path $Msys "mingw64\bin\libfribidi-0.dll") $libs -Force
-$licenses = Join-Path $Msys "mingw64\share\licenses\fribidi"
+Copy-Item (Join-Path $Msys "ucrt64\bin\libfribidi-0.dll") $libs -Force
+$licenses = Join-Path $Msys "ucrt64\share\licenses\fribidi"
 if (Test-Path $licenses) {
     Get-ChildItem $licenses -File | ForEach-Object {
         Copy-Item $_.FullName (Join-Path $libs ("fribidi-" + $_.BaseName + ".txt")) -Force
