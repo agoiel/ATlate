@@ -41,7 +41,7 @@ NOT_UI = {
     ("app/pipeline.py", "текст поверх рисунка"),
     ("app/studio/typeset.py", "Ду"),                         # замер высоты строки
     ("app/translators/llm.py", "You are an experienced translator"),   # запрос к ИИ
-    ("app/ui/main_window.py", "Русский"),                    # язык интерфейса — на самом языке
+    ("app/ui/settings_mixin.py", "Русский"),                 # язык интерфейса — на самом языке
     ("app/voice.py", "продолжение следует"),                 # выдумки Whisper на тишине — сравниваются
     ("app/voice.py", "субтитр"),
     ("app/voice.py", "Мид, топ"),                            # подсказка распознаванию: игровые слова
